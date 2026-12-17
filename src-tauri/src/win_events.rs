@@ -6,7 +6,7 @@
 //! Win32 message loop never stalls.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,10 +24,6 @@ pub struct WindowEventSignal {
     fg_seq: AtomicU64,
     list_seq: AtomicU64,
     #[cfg_attr(not(windows), allow(dead_code))]
-    fg_hwnd: AtomicUsize,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    minimize_hwnd: AtomicUsize,
-    #[cfg_attr(not(windows), allow(dead_code))]
     hook_active: AtomicBool,
     flashing_hwnds: Mutex<HashMap<usize, Instant>>,
     flashing_exes: Mutex<HashMap<String, Instant>>,
@@ -44,28 +40,6 @@ impl WindowEventSignal {
 
     pub fn list_seq(&self) -> u64 {
         self.list_seq.load(Ordering::Acquire)
-    }
-
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn fg_hwnd(&self) -> usize {
-        self.fg_hwnd.load(Ordering::Acquire)
-    }
-
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn set_fg_hwnd(&self, hwnd: usize) {
-        self.fg_hwnd.store(hwnd, Ordering::Release);
-    }
-
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn set_minimize_hwnd(&self, hwnd: usize) {
-        if hwnd != 0 {
-            self.minimize_hwnd.store(hwnd, Ordering::Release);
-        }
-    }
-
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn take_minimize_hwnd(&self) -> usize {
-        self.minimize_hwnd.swap(0, Ordering::AcqRel)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -260,11 +234,8 @@ pub fn spawn_win_event_hook(signal: Arc<WindowEventSignal>) {
             WindowEventKind::ForegroundAndList => {
                 if event == EV_SYSTEM_FOREGROUND {
                     let raw = hwnd.0 as usize;
-                    sig.set_fg_hwnd(raw);
                     let exe_key = crate::win_windows::query_process_exe_key_for_hwnd(raw);
                     sig.clear_flash(raw, exe_key.as_deref());
-                } else if event == EV_SYSTEM_MINIMIZESTART {
-                    sig.set_minimize_hwnd(hwnd.0 as usize);
                 }
                 sig.mark_foreground_and_list();
             }

@@ -11,6 +11,7 @@ mod win_hotkeys;
 mod win_icons;
 mod win_migration;
 mod win_monitor;
+mod win_network;
 mod win_power;
 mod win_recent;
 mod win_shell;
@@ -59,7 +60,7 @@ use win_updater::{
     InstallUpdateResult, UpdateCheckResult,
 };
 use win_windows::{
-    activate_window, capture_window_thumbnail, close_window, get_running_targets,
+    activate_window, close_window, get_running_targets,
     list_windows_with_attention, minimize_other_windows, minimize_window, reveal_hidden_app_window,
     snap_window, tile_windows, toggle_window_topmost, RunningTargetsResult, WindowActionPayload,
     WindowActionResult, WindowListResult,
@@ -666,6 +667,85 @@ async fn cmd_activate_system_tray_icon(name: String, right_click: Option<bool>) 
 #[tauri::command]
 async fn cmd_open_native_tray_overflow() -> bool {
     tauri::async_runtime::spawn_blocking(win_tray_proxy::open_native_tray_overflow)
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn cmd_promote_tray_icons() -> win_tray_proxy::PromoteTrayResult {
+    tauri::async_runtime::spawn_blocking(win_tray_proxy::promote_all_tray_icons)
+        .await
+        .unwrap_or(win_tray_proxy::PromoteTrayResult {
+            ok: false,
+            promoted: 0,
+            total: 0,
+            message: Some("操作失败".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_get_wifi_state(scan: Option<bool>) -> win_network::WifiStateSnapshot {
+    let trigger = scan.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || win_network::get_wifi_state(trigger))
+        .await
+        .unwrap_or(win_network::WifiStateSnapshot {
+            supported: false,
+            radio_on: false,
+            connected_ssid: None,
+            signal: 0,
+            networks: Vec::new(),
+            error: Some("读取 Wi-Fi 状态失败".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_connect_wifi(ssid: String, password: Option<String>) -> win_network::NetworkActionResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        win_network::connect_wifi(&ssid, password.as_deref())
+    })
+    .await
+    .unwrap_or(win_network::NetworkActionResult {
+        ok: false,
+        message: Some("连接 Wi-Fi 失败".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_disconnect_wifi() -> win_network::NetworkActionResult {
+    tauri::async_runtime::spawn_blocking(win_network::disconnect_wifi)
+        .await
+        .unwrap_or(win_network::NetworkActionResult {
+            ok: false,
+            message: Some("断开 Wi-Fi 失败".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_get_radio_states() -> win_network::RadioSnapshot {
+    tauri::async_runtime::spawn_blocking(win_network::get_radio_states)
+        .await
+        .unwrap_or(win_network::RadioSnapshot {
+            supported: false,
+            wifi_available: false,
+            wifi_on: None,
+            bluetooth_available: false,
+            bluetooth_on: None,
+        })
+}
+
+#[tauri::command]
+async fn cmd_set_radio_state(kind: String, on: bool) -> win_network::NetworkActionResult {
+    tauri::async_runtime::spawn_blocking(move || win_network::set_radio_state(&kind, on))
+        .await
+        .unwrap_or(win_network::NetworkActionResult {
+            ok: false,
+            message: Some("切换无线状态失败".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_open_quick_settings() -> bool {
+    tauri::async_runtime::spawn_blocking(win_network::open_quick_settings)
         .await
         .unwrap_or(false)
 }
@@ -1635,14 +1715,6 @@ fn cmd_list_windows(shared: State<'_, Arc<SharedApp>>) -> WindowListResult {
 }
 
 #[tauri::command]
-async fn cmd_capture_window_thumbnail(hwnd: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || capture_window_thumbnail(&hwnd, 240, 150))
-        .await
-        .ok()
-        .flatten()
-}
-
-#[tauri::command]
 async fn cmd_window_action(
     app: AppHandle,
     payload: WindowActionPayload,
@@ -2079,6 +2151,13 @@ fn cmd_set_media_enabled(shared: State<'_, Arc<SharedApp>>, enabled: bool) -> Me
 #[tauri::command]
 fn cmd_control_media(action: String) -> BasicResult {
     control_media(&action)
+}
+
+#[tauri::command]
+async fn cmd_get_media_state() -> MediaState {
+    tauri::async_runtime::spawn_blocking(query_media_state)
+        .await
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Serialize)]
@@ -2541,6 +2620,13 @@ pub fn run() {
             cmd_list_system_tray_icons,
             cmd_activate_system_tray_icon,
             cmd_open_native_tray_overflow,
+            cmd_promote_tray_icons,
+            cmd_get_wifi_state,
+            cmd_connect_wifi,
+            cmd_disconnect_wifi,
+            cmd_get_radio_states,
+            cmd_set_radio_state,
+            cmd_open_quick_settings,
             cmd_get_system_volume,
             cmd_set_system_volume,
             cmd_get_system_theme,
@@ -2592,7 +2678,6 @@ pub fn run() {
             cmd_set_display_mode,
             cmd_get_running_targets,
             cmd_list_windows,
-            cmd_capture_window_thumbnail,
             cmd_window_action,
             cmd_set_login_item,
             cmd_set_launcher_shortcut,
@@ -2603,6 +2688,7 @@ pub fn run() {
             cmd_cancel_update,
             cmd_set_media_enabled,
             cmd_control_media,
+            cmd_get_media_state,
             cmd_integration_status,
             cmd_set_desktop_integration,
             cmd_pending_desktop_imports,

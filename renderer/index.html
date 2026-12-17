@@ -21,7 +21,6 @@
           </div>
         </div>
         <div class="topbar-group topbar-center">
-          <button class="topbar-chip topbar-clock" id="tbClockBtn" type="button" title="点击弹出农历迷你月历">--:--</button>
           <button class="topbar-chip topbar-lyrics" id="tbLyricsBtn" type="button" hidden></button>
         </div>
         <div class="topbar-group topbar-right">
@@ -33,16 +32,29 @@
           </div>
           <button class="topbar-chip topbar-sysmon" id="tbSysMonBtn" type="button" hidden title="点击展开实时网速与性能小卡">CPU --%</button>
           <button class="topbar-chip topbar-weather" id="tbWeatherBtn" type="button" hidden title="点击查看实时天气">⛅ --°C</button>
-          <button class="topbar-chip" id="tbFocusBtn" type="button" title="番茄专注钟与随手便签">🍅</button>
-          <button class="topbar-chip" id="tbKeepAwakeBtn" type="button" title="防息屏咖啡因模式（左键开关 · 右键切换定时）">☕</button>
-          <button class="topbar-chip" id="tbColorPickerBtn" type="button" title="屏幕像素取色器（拾取任意颜色 #HEX）">💧</button>
-          <button class="topbar-chip" id="tbWifiBtn" type="button" title="网络与 Wi-Fi">Wi-Fi</button>
-          <button class="topbar-chip" id="tbBluetoothBtn" type="button" title="蓝牙">蓝牙</button>
-          <button class="topbar-chip" id="tbSoundBtn" type="button" title="点击调节系统音量（滚轮微调、中键静音）">🔊 音频</button>
+          <div class="topbar-tray-strip" id="tbTrayStrip" role="toolbar" aria-label="后台托盘应用"></div>
+          <button class="topbar-icon-btn topbar-tray-btn" id="tbTrayProxyBtn" type="button" aria-label="展开全部后台托盘图标" title="后台托盘图标管理（左键展开 / 一键显示隐藏图标）">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg>
+          </button>
+          <button class="topbar-icon-btn topbar-wifi-btn" id="tbWifiBtn" type="button" aria-label="Wi-Fi 网络控制" title="Wi-Fi（点击切换或连接网络）">
+            <svg viewBox="0 0 20 16" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+              <path class="wifi-arc-3" d="M2.2 5.8a11.5 11.5 0 0 1 15.6 0"/>
+              <path class="wifi-arc-2" d="M5.1 8.8a7.4 7.4 0 0 1 9.8 0"/>
+              <path class="wifi-arc-1" d="M8.1 11.7a3.2 3.2 0 0 1 3.8 0"/>
+              <circle class="wifi-dot" cx="10" cy="14" r="1.2" fill="currentColor" stroke="none"/>
+              <line class="wifi-slash" x1="3" y1="2" x2="17" y2="14.5" stroke-width="1.9"/>
+            </svg>
+          </button>
           <span class="topbar-chip topbar-battery" id="tbBatteryChip" hidden></span>
-          <button class="topbar-chip topbar-tray-btn" id="tbTrayProxyBtn" type="button" title="系统托盘聚合图标（左键激活 / 右键呼出原菜单）">⌃ 托盘</button>
-          <button class="topbar-chip" id="tbThemeToggleBtn" type="button" title="一键同步切换 Windows 与程序坞深浅色模式">☾</button>
-          <button class="topbar-chip" id="tbSettingsBtn" type="button" title="打开 Lume Dock 设置">⚙</button>
+          <button class="topbar-icon-btn topbar-cc-btn" id="tbControlCenterBtn" type="button" aria-label="打开控制中心" title="控制中心（音量 / 亮度 / Wi-Fi / 蓝牙 / 快捷开关，滚轮调音量）">
+            <svg viewBox="0 0 18 16" width="16" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="15" height="5.5" rx="2.75"/>
+              <circle cx="13.2" cy="4.25" r="2" fill="currentColor" stroke="none"/>
+              <rect x="1.5" y="9" width="15" height="5.5" rx="2.75"/>
+              <circle cx="4.8" cy="11.75" r="2" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+          <button class="topbar-chip topbar-clock" id="tbClockBtn" type="button" title="点击弹出农历迷你月历">--:--</button>
         </div>
       </header>
       <section class="dock" id="dock">
@@ -94,16 +106,56 @@
       <section class="tray-proxy-popover" id="trayProxyPopover" aria-labelledby="trayProxyTitle" hidden>
         <header class="tray-proxy-header">
           <div>
-            <h2 id="trayProxyTitle">系统托盘图标</h2>
-            <small id="trayProxyHint">左键唤起 · 右键呼出原软件菜单（零注入）</small>
+            <h2 id="trayProxyTitle">后台任务与托盘图标</h2>
+            <small id="trayProxyHint">左键唤起 · 右键呼出原软件菜单 · 自动同步至顶部栏</small>
           </div>
           <button class="icon-button" id="trayProxyClose" type="button" aria-label="关闭托盘列表">×</button>
         </header>
         <div class="tray-proxy-list" id="trayProxyList" role="list" aria-label="后台托盘应用"></div>
-        <p class="tray-proxy-empty" id="trayProxyEmpty" hidden>暂未检测到可见的第三方托盘图标，可点下方展开系统隐藏托盘区</p>
+        <p class="tray-proxy-empty" id="trayProxyEmpty" hidden>暂未检测到可见的后台托盘图标。点击下方“显示全部隐藏图标”可将 Windows 11 溢出框里的后台软件同步到顶部栏</p>
         <footer class="tray-proxy-footer">
-          <button class="text-button" id="trayProxyRefresh" type="button">刷新列表</button>
-          <button class="text-button" id="trayProxyOverflow" type="button">展开系统隐藏托盘 (Win+B)</button>
+          <button class="text-button" id="trayProxyPromote" type="button" title="将 Windows 11 隐藏在溢出框中的后台图标全部设为可见，以便顶栏直接显示">显示全部隐藏图标</button>
+          <button class="text-button" id="trayProxyRefresh" type="button">刷新</button>
+          <button class="text-button" id="trayProxyOverflow" type="button">系统溢出区</button>
+        </footer>
+      </section>
+
+      <section class="status-flyout wifi-flyout" id="wifiPopover" aria-labelledby="wifiFlyoutTitle" hidden>
+        <header class="flyout-header">
+          <strong id="wifiFlyoutTitle">Wi-Fi</strong>
+          <div class="wifi-head-controls">
+            <button class="flyout-mini-btn" id="wifiRefreshBtn" type="button" aria-label="重新扫描 Wi-Fi" title="重新扫描附近网络">↻</button>
+            <button class="macos-switch" id="wifiRadioSwitch" type="button" role="switch" aria-checked="true" aria-label="切换 Wi-Fi 开关">
+              <span class="macos-switch-thumb"></span>
+            </button>
+          </div>
+        </header>
+        <div class="wifi-connected-card" id="wifiConnectedCard" hidden>
+          <span class="cc-circle-badge is-active" aria-hidden="true">
+            <svg viewBox="0 0 20 16" width="14" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.2 5.8a11.5 11.5 0 0 1 15.6 0"/><path d="M5.1 8.8a7.4 7.4 0 0 1 9.8 0"/><path d="M8.1 11.7a3.2 3.2 0 0 1 3.8 0"/><circle cx="10" cy="14" r="1.2" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <div class="wifi-conn-copy">
+            <strong id="wifiConnectedSsid">--</strong>
+            <small id="wifiConnectedMeta">已连接</small>
+          </div>
+          <button class="flyout-mini-btn" id="wifiDisconnectBtn" type="button">断开</button>
+        </div>
+        <div class="wifi-section-label" id="wifiListHeading">附近网络</div>
+        <div class="wifi-network-list" id="wifiNetworkList" role="list" aria-label="可用 Wi-Fi 列表"></div>
+        <form class="wifi-pass-form" id="wifiPassForm" hidden>
+          <div class="wifi-pass-head">
+            <small id="wifiPassTarget">输入网络密码</small>
+            <button class="flyout-mini-btn" id="wifiPassCancel" type="button" aria-label="取消输入密码">×</button>
+          </div>
+          <div class="wifi-pass-row">
+            <input id="wifiPassInput" type="password" autocomplete="off" placeholder="Wi-Fi 密码（至少 8 位）" />
+            <button class="primary-button wifi-pass-submit" type="submit">连接</button>
+          </div>
+        </form>
+        <p class="wifi-empty-note" id="wifiEmptyNote" hidden>Wi-Fi 已关闭或暂未发现可用网络</p>
+        <footer class="flyout-footer">
+          <button class="text-button" id="wifiQuickSettingsBtn" type="button">系统快速设置 (Win+A)</button>
+          <button class="text-button" id="wifiOpenSettingsBtn" type="button">Wi-Fi 设置…</button>
         </footer>
       </section>
 
@@ -130,28 +182,99 @@
       </section>
 
       <section class="status-flyout volume-flyout control-center-flyout" id="volumePopover" aria-labelledby="volFlyoutTitle" hidden>
-        <header class="flyout-header">
-          <strong id="volFlyoutTitle">控制中心</strong>
-          <output class="vol-percent-badge" id="volPercentLabel">--%</output>
-        </header>
-        <div class="vol-slider-row">
-          <button class="flyout-mini-btn vol-mute-btn" id="volMuteBtn" type="button" aria-label="静音或取消静音" title="切换静音">🔊</button>
-          <input class="vol-range" id="volSliderInput" type="range" min="0" max="100" step="1" value="50" aria-label="系统主音量" />
+        <span class="sr-only" id="volFlyoutTitle">控制中心</span>
+        <div class="cc-bento-top">
+          <div class="cc-connectivity-col">
+            <div class="cc-glass-pill cc-conn-pill" id="ccWifiPill">
+              <button class="cc-circle-badge" id="ccWifiToggleBtn" type="button" aria-pressed="false" aria-label="开关 Wi-Fi" title="点击开关 Wi-Fi">
+                <svg viewBox="0 0 20 16" width="15" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.2 5.8a11.5 11.5 0 0 1 15.6 0"/><path d="M5.1 8.8a7.4 7.4 0 0 1 9.8 0"/><path d="M8.1 11.7a3.2 3.2 0 0 1 3.8 0"/><circle cx="10" cy="14" r="1.2" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <button class="cc-conn-body" id="ccTileWifi" type="button" title="点击选择或切换 Wi-Fi 网络">
+                <strong id="ccWifiTitle">Wi-Fi</strong>
+                <small id="ccWifiSub">检测中…</small>
+              </button>
+            </div>
+            <div class="cc-glass-pill cc-conn-pill" id="ccBtPill">
+              <button class="cc-circle-badge" id="ccBtToggleBtn" type="button" aria-pressed="false" aria-label="开关蓝牙" title="点击开关蓝牙">
+                <svg viewBox="0 0 16 18" width="13" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 5.2l7.6 7.4-3.8 3.6V1.8l3.8 3.6-7.6 7.4"/></svg>
+              </button>
+              <button class="cc-conn-body" id="ccTileBluetooth" type="button" title="点击打开蓝牙设备设置">
+                <strong id="ccBtTitle">蓝牙</strong>
+                <small id="ccBtSub">检测中…</small>
+              </button>
+            </div>
+          </div>
+          <div class="cc-glass-card cc-media-card" id="ccMediaCard">
+            <div class="cc-media-art" id="ccMediaArt" aria-hidden="true">♫</div>
+            <div class="cc-media-meta">
+              <strong id="ccMediaTitle">未在播放</strong>
+              <small id="ccMediaArtist"></small>
+            </div>
+            <div class="cc-media-controls">
+              <button class="cc-media-btn" id="ccMediaPrev" type="button" aria-label="上一首" title="上一首">⏮</button>
+              <button class="cc-media-btn cc-media-play" id="ccMediaPlay" type="button" aria-label="播放或暂停" title="播放 / 暂停">▶</button>
+              <button class="cc-media-btn" id="ccMediaNext" type="button" aria-label="下一首" title="下一首">⏭</button>
+            </div>
+          </div>
         </div>
-        <div class="cc-brightness-wrap" id="ccBrightnessWrap" hidden>
-          <div class="cc-row-head"><span id="ccBrightnessLabel">☀ 屏幕亮度</span><output class="flyout-meta" id="ccBrightnessVal">--%</output></div>
-          <input class="vol-range" id="ccBrightnessSlider" type="range" min="0" max="100" step="1" value="70" aria-label="屏幕亮度（外接屏与笔记本）" />
+        <div class="cc-circle-row" role="group" aria-label="快捷控制">
+          <button class="cc-round-btn" id="ccTileTheme" type="button" title="同步切换 Windows 与程序坞深浅色模式">
+            <span class="cc-round-glyph">☾</span>
+            <small>深浅</small>
+          </button>
+          <button class="cc-round-btn" id="ccTileAwake" type="button" aria-pressed="false" title="防息屏咖啡因模式">
+            <span class="cc-round-glyph">☕</span>
+            <small>防息屏</small>
+          </button>
+          <button class="cc-round-btn" id="ccTileScreenshot" type="button" title="系统区域截图 (Win+Shift+S)">
+            <span class="cc-round-glyph">✂</span>
+            <small>截图</small>
+          </button>
+          <button class="cc-round-btn" id="ccTileEyedropper" type="button" title="屏幕像素取色器">
+            <span class="cc-round-glyph">💧</span>
+            <small>取色</small>
+          </button>
         </div>
-        <div class="cc-mixer-wrap" id="ccMixerWrap" hidden>
+
+        <div class="cc-pill-row">
+          <button class="cc-glass-pill cc-action-pill" id="ccTileFocus" type="button" title="打开番茄专注钟与随手便签">
+            <span class="cc-circle-badge cc-mini-badge" aria-hidden="true">🌙</span>
+            <span class="cc-action-label" id="ccFocusLabel">专注模式</span>
+          </button>
+          <button class="cc-glass-pill cc-action-pill" id="ccTileQuickSettings" type="button" title="呼出 Windows 11 原生快速设置面板 (Win+A)">
+            <span class="cc-circle-badge cc-mini-badge" aria-hidden="true">⊞</span>
+            <span class="cc-action-label" id="ccQuickSettingsLabel">快速设置</span>
+          </button>
+        </div>
+
+        <div class="cc-glass-card cc-slider-card" id="ccBrightnessWrap">
+          <div class="cc-row-head">
+            <span id="ccBrightnessLabel">显示器</span>
+            <output class="flyout-meta" id="ccBrightnessVal">--%</output>
+          </div>
+          <div class="cc-pill-slider-row">
+            <span class="cc-slider-icon" aria-hidden="true">☼</span>
+            <input class="macos-pill-range" id="ccBrightnessSlider" type="range" min="0" max="100" step="1" value="70" aria-label="显示器亮度（支持笔记本内屏与外接屏）" />
+            <span class="cc-slider-icon is-bright" aria-hidden="true">☀</span>
+          </div>
+        </div>
+
+        <div class="cc-glass-card cc-slider-card">
+          <div class="cc-row-head">
+            <span id="ccSoundLabel">声音</span>
+            <output class="vol-percent-badge" id="volPercentLabel">--%</output>
+          </div>
+          <div class="cc-pill-slider-row">
+            <button class="cc-slider-mute-btn" id="volMuteBtn" type="button" aria-label="静音或取消静音" title="切换静音">🔊</button>
+            <input class="macos-pill-range" id="volSliderInput" type="range" min="0" max="100" step="1" value="50" aria-label="系统主音量" />
+          </div>
+        </div>
+
+        <div class="cc-glass-card cc-mixer-wrap" id="ccMixerWrap" hidden>
           <div class="cc-row-head"><span id="ccMixerTitle">🎚 应用混音器</span><span class="flyout-meta" id="ccMixerCount">0</span></div>
           <div class="cc-mixer-list" id="ccMixerList" role="list" aria-label="单应用音量控制"></div>
         </div>
-        <div class="cc-tile-grid" role="group" aria-label="快捷控制开关">
-          <button class="cc-tile" id="ccTileAwake" type="button" aria-pressed="false"><span>☕</span><small>防息屏</small></button>
-          <button class="cc-tile" id="ccTileTheme" type="button"><span>☾</span><small>深浅切换</small></button>
-          <button class="cc-tile" id="ccTileWifi" type="button"><span>📶</span><small>Wi-Fi</small></button>
-          <button class="cc-tile" id="ccTileBluetooth" type="button"><span>ᛒ</span><small>蓝牙</small></button>
-        </div>
+
         <div class="cc-shutdown-row">
           <span class="flyout-meta" id="ccShutdownLabel">定时关机</span>
           <div class="cc-shutdown-actions">
@@ -161,8 +284,9 @@
             <button class="flyout-mini-btn" id="ccShutdownCancelBtn" type="button" title="取消定时关机">取消</button>
           </div>
         </div>
-        <footer class="flyout-footer">
-          <span class="flyout-meta" id="volHint">音量 / 亮度 / 快捷开关</span>
+
+        <footer class="flyout-footer cc-footer">
+          <button class="text-button" id="ccOpenSettingsBtn" type="button">程序坞设置</button>
           <button class="text-button" id="volOpenSettingsBtn" type="button">系统声音设置</button>
         </footer>
       </section>
@@ -276,21 +400,6 @@
             <button class="text-button" id="weatherConfigBtn" type="button">切换城市</button>
           </div>
         </footer>
-      </section>
-
-      <section class="window-popover" id="windowPopover" aria-labelledby="windowPopoverTitle" hidden>
-        <header class="window-popover-header">
-          <div class="window-popover-heading">
-            <h2 class="window-popover-title" id="windowPopoverTitle">窗口</h2>
-            <span class="window-popover-count" id="windowPopoverCount">0</span>
-          </div>
-          <div class="window-popover-head-actions">
-            <button class="text-button window-popover-act" id="windowPopoverTile" type="button" title="将该应用的 2–4 个窗口一键并排平铺" hidden>⊞ 平铺</button>
-            <button class="text-button window-popover-act" id="windowPopoverFocus" type="button" title="仅保留当前应用窗口，一键最小化其他所有应用">◎ 专注</button>
-            <button class="text-button window-popover-new" id="windowPopoverNew" type="button">+ 新建</button>
-          </div>
-        </header>
-        <div class="window-popover-list" id="windowPopoverList" role="list" aria-label="已打开窗口"></div>
       </section>
 
       <section class="folder-stack" id="folderStackPanel" aria-labelledby="folderStackTitle" hidden>

@@ -400,10 +400,6 @@ let runningPending = false;
 let windowsPending = false;
 let runningGeneration = 0;
 let windowsGeneration = 0;
-const windowPopover = document.querySelector('#windowPopover');
-const windowPopoverTitle = document.querySelector('#windowPopoverTitle');
-const windowPopoverCount = document.querySelector('#windowPopoverCount');
-const windowPopoverList = document.querySelector('#windowPopoverList');
 let recycleBinCount = 0;
 let recycleBinTimer = null;
 let recycleBinLastAt = 0;
@@ -439,14 +435,6 @@ document.addEventListener('click', (event) => {
   if (closeBtn) closeBtn.closest('dialog')?.close();
 });
 
-const windowPopoverNew = document.querySelector('#windowPopoverNew');
-const windowPopoverTile = document.querySelector('#windowPopoverTile');
-const windowPopoverFocus = document.querySelector('#windowPopoverFocus');
-let windowPopoverState = null;
-let windowPopoverOpenTimer = null;
-let windowPopoverCloseTimer = null;
-let windowThumbGeneration = 0;
-const windowThumbCache = new Map();
 let hitRectsFrame = null;
 let lastHitRectsKey = '';
 function reportHitRectsNow() {
@@ -497,7 +485,7 @@ function reportHitRectsNow() {
       pushRect(wr.left - 4, wr.top - 4, wr.right + 4, wr.bottom + 4);
     }
   }
-  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover', '#focusHubPopover', '#eyedropperPopover', '#weatherPopover']) {
+  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#trayProxyPopover', '#wifiPopover', '#calendarPopover', '#volumePopover', '#perfPopover', '#focusHubPopover', '#eyedropperPopover', '#weatherPopover']) {
     const btn = document.querySelector(scrollId);
     if (btn && !btn.hidden) {
       const br = btn.getBoundingClientRect();
@@ -893,11 +881,6 @@ function syncDynamicRunningSection() {
   } else {
     paintRunningIndicators();
   }
-  if (windowPopoverState) {
-    const liveGroup = openWindowsByExe.get(windowPopoverState.exeKey);
-    if (!liveGroup || !liveGroup.windows.length) closeWindowPopover();
-    else renderWindowPopover(liveGroup);
-  }
 }
 
 function applyBadgeToNode(node, badgeKey, attention, unreadCount) {
@@ -1274,10 +1257,6 @@ function applyLanguage({ rerender = true } = {}) {
     renderDock();
     if (settingsPanel.classList.contains('is-open')) renderManageList();
     if (groupPopoverState) renderGroupPopover();
-    if (windowPopoverState) {
-      const liveGroup = openWindowsByExe.get(windowPopoverState.exeKey);
-      if (liveGroup) renderWindowPopover(liveGroup);
-    }
   }
 }
 
@@ -1420,7 +1399,12 @@ function updateSystemTime() {
   const formatted = `${datePart} ${timePart}`;
   if (systemTime) systemTime.textContent = formatted;
   const tbClockBtn = document.querySelector('#tbClockBtn');
-  if (tbClockBtn) tbClockBtn.textContent = formatted;
+  if (tbClockBtn) {
+    const macDatePart = isEn
+      ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', weekday: 'short' }).format(now)
+      : `${now.getMonth() + 1}月${now.getDate()}日 ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]}`;
+    tbClockBtn.textContent = `${macDatePart} ${timePart}`;
+  }
   const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now);
   const titleText = isEn ? `${fullDate} (Click for mini calendar)` : `${fullDate}（点击弹出农历迷你月历）`;
   if (systemTime) systemTime.title = titleText;
@@ -1631,9 +1615,9 @@ soundStatusEl.addEventListener('auxclick', (event) => {
   }
 });
 mediaStatus?.addEventListener('wheel', handleVolumeWheel, { passive: false });
-document.querySelector('#wifiStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:network-wifi'));
+document.querySelector('#wifiStatus')?.addEventListener('click', () => void openWifiFlyout());
 document.querySelector('#bluetoothStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:bluetooth'));
-document.querySelector('#displayStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:display'));
+document.querySelector('#displayStatus')?.addEventListener('click', () => void toggleVolumeFlyout());
 
 function renderMediaBar() {
   const playing = Boolean(mediaState?.active && mediaState.status === 'Playing');
@@ -1647,6 +1631,17 @@ function renderMediaBar() {
     const tbPlay = document.querySelector('#tbMediaPlay');
     if (tbTitle) tbTitle.textContent = label;
     if (tbPlay) tbPlay.textContent = playing ? '❚❚' : '▶';
+  }
+  const ccMediaCard = document.querySelector('#ccMediaCard');
+  if (ccMediaCard) {
+    ccMediaCard.classList.toggle('is-playing', playing);
+    const ccTitle = document.querySelector('#ccMediaTitle');
+    const ccArtist = document.querySelector('#ccMediaArtist');
+    const ccPlay = document.querySelector('#ccMediaPlay');
+    const isEn = activeLocale() === 'en-US';
+    if (ccTitle) ccTitle.textContent = mediaState?.active ? (mediaState.title || (isEn ? 'Now Playing' : '正在播放')) : (isEn ? 'Not Playing' : '未在播放');
+    if (ccArtist) ccArtist.textContent = mediaState?.active ? (mediaState.artist || '') : '';
+    if (ccPlay) ccPlay.textContent = playing ? '❚❚' : '▶';
   }
   if (!mediaStatus) return;
   const visible = Boolean(!isSettingsWindow && !isTopBarWindow && settings.mediaBar && mediaState?.active);
@@ -2841,7 +2836,6 @@ window.addEventListener('pointermove', event => {
     draggingDockCommitted = false;
     pointerDockDrag.article.classList.add('is-dragging');
     document.body.classList.add('is-reordering-dock');
-    closeWindowPopover();
     closeFolderStack();
     closeGroupPopover();
     dockMotion.reset();
@@ -2883,7 +2877,6 @@ dockRow.addEventListener('dragstart', event => {
   draggingDockId = article.dataset.id;
   draggingDockCommitted = false;
   article.classList.add('is-dragging');
-  closeWindowPopover();
   closeFolderStack();
   closeGroupPopover();
   dockMotion.reset();
@@ -2987,7 +2980,6 @@ function pickFocusAction(windows) {
 }
 
 async function focusOrToggleWindows(windows, { article = null, targetForFallback = '' } = {}) {
-  closeWindowPopover();
   const decision = pickFocusAction(windows);
   if (decision.action === 'launch' || !window.dockAPI?.windowAction) {
     if (targetForFallback) {
@@ -3041,432 +3033,6 @@ function pinRunningApp(group) {
   return true;
 }
 
-function getArticleWindowContext(article) {
-  if (!article) return null;
-  if (article.dataset.runningExe) {
-    const group = openWindowsByExe.get(article.dataset.runningExe);
-    if (!group?.windows?.length) return null;
-    return { exeKey: group.exeKey, name: group.appName, target: group.exe, group, item: null, article };
-  }
-  if (article.dataset.id) {
-    const item = items.find(entry => entry.id === article.dataset.id);
-    if (!item || item.type === 'separator' || item.type === 'group') return null;
-    const group = matchItemWindows(item);
-    if (!group?.windows?.length) return null;
-    return { exeKey: group.exeKey, name: item.name || group.appName, target: item.target || group.exe, group, item, article };
-  }
-  return null;
-}
-
-function positionWindowPopover(article) {
-  if (!windowPopover || !article) return;
-  const rect = article.getBoundingClientRect();
-  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
-  if (vertical) {
-    const halfH = Math.max(120, Math.round((windowPopover.offsetHeight || 220) / 2) + 12);
-    const centerY = Math.max(halfH, Math.min(window.innerHeight - halfH, rect.top + rect.height / 2));
-    windowPopover.style.setProperty('--popover-y', `${Math.round(centerY)}px`);
-  } else {
-    const halfW = Math.max(162, Math.round((windowPopover.offsetWidth || 300) / 2) + 12);
-    const centerX = Math.max(halfW, Math.min(window.innerWidth - halfW, rect.left + rect.width / 2));
-    windowPopover.style.setProperty('--popover-x', `${Math.round(centerX)}px`);
-  }
-}
-
-function renderThumbIntoFrame(frame, src, isMinimized, immediate = false) {
-  const existingImg = frame.querySelector('img');
-  if (existingImg) {
-    if (existingImg.src !== src) existingImg.src = src;
-    existingImg.classList.add('is-loaded');
-    let badge = frame.querySelector('.window-thumb-badge');
-    if (isMinimized) {
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'window-thumb-badge';
-        frame.appendChild(badge);
-      }
-      badge.textContent = tr('window.minimized');
-    } else if (badge) {
-      badge.remove();
-    }
-    return;
-  }
-  const img = document.createElement('img');
-  img.alt = '';
-  img.draggable = false;
-  if (immediate) img.classList.add('is-loaded');
-  else img.onload = () => img.classList.add('is-loaded');
-  img.src = src;
-  if (isMinimized) {
-    const badge = document.createElement('span');
-    badge.className = 'window-thumb-badge';
-    badge.textContent = tr('window.minimized');
-    frame.replaceChildren(img, badge);
-  } else {
-    frame.replaceChildren(img);
-  }
-}
-
-function hydrateWindowThumbnails(generation) {
-  if (typeof window.dockAPI?.captureWindowThumbnail !== 'function' || !windowPopoverList) return;
-  const frames = [...windowPopoverList.querySelectorAll('.window-thumb-frame[data-thumb-hwnd]')];
-  for (const frame of frames) {
-    const hwnd = frame.dataset.thumbHwnd;
-    if (!hwnd) continue;
-    const isMinimized = frame.dataset.minimized === '1';
-    const cached = windowThumbCache.get(hwnd);
-    if (cached) {
-      // Paint any cached frame immediately with zero placeholder flash, then refresh silently if stale.
-      renderThumbIntoFrame(frame, cached.src, isMinimized, true);
-      if (isMinimized || Date.now() - cached.at < 1500) continue;
-    }
-    window.dockAPI.captureWindowThumbnail(hwnd).then((src) => {
-      if (generation !== windowThumbGeneration || !frame.isConnected) return;
-      if (!src) {
-        if (!frame.querySelector('img')) {
-          const ph = frame.querySelector('.window-thumb-placeholder');
-          if (ph) ph.textContent = isMinimized ? `${tr('window.minimized')} · ${tr('window.clickToFocus')}` : tr('window.clickToFocus');
-        }
-        return;
-      }
-      windowThumbCache.set(hwnd, { at: Date.now(), src });
-      while (windowThumbCache.size > 48) windowThumbCache.delete(windowThumbCache.keys().next().value);
-      renderThumbIntoFrame(frame, src, isMinimized, Boolean(cached));
-    }).catch(() => {
-      if (generation !== windowThumbGeneration || !frame.isConnected) return;
-      if (!frame.querySelector('img')) {
-        const ph = frame.querySelector('.window-thumb-placeholder');
-        if (ph) ph.textContent = isMinimized ? tr('window.minimized') : tr('window.clickToFocus');
-      }
-    });
-  }
-}
-
-function renderWindowPopover(group) {
-  if (!windowPopover || !windowPopoverState || !group) return;
-  const supportsThumbs = typeof window.dockAPI?.captureWindowThumbnail === 'function';
-  windowPopover.classList.toggle('has-thumbs', supportsThumbs);
-  windowPopoverTitle.textContent = windowPopoverState.name || group.appName || '窗口';
-  windowPopoverCount.textContent = String(group.windows.length);
-  windowPopoverNew.hidden = !windowPopoverState.target;
-  if (windowPopoverTile) windowPopoverTile.hidden = group.windows.length < 2;
-
-  // In-place update when the exact same window list is already rendered so live windows-dirty
-  // refreshes never destroy loaded thumbnails or flash the preview card.
-  const existingRows = [...windowPopoverList.querySelectorAll(':scope > .window-row[data-hwnd]')];
-  const sameWindows = existingRows.length === group.windows.length
-    && existingRows.every((row, idx) => row.dataset.hwnd === String(group.windows[idx].hwnd));
-  if (sameWindows) {
-    for (let i = 0; i < group.windows.length; i++) {
-      const w = group.windows[i];
-      const row = existingRows[i];
-      row.classList.toggle('is-active', Boolean(w.active));
-      row.classList.toggle('is-minimized', Boolean(w.minimized));
-      const mainBtn = row.querySelector('.window-row-main');
-      if (mainBtn) mainBtn.title = w.title;
-      const titleSpan = row.querySelector('.window-row-title');
-      if (titleSpan && titleSpan.textContent !== w.title) titleSpan.textContent = w.title;
-      const closeBtn = row.querySelector('.window-row-close');
-      if (closeBtn) closeBtn.setAttribute('aria-label', `关闭 ${w.title}`);
-      const pinBtn = row.querySelector('.window-tool-btn[data-win-act="toggle-topmost"]');
-      if (pinBtn) {
-        pinBtn.classList.toggle('is-pinned', Boolean(w.topmost));
-        pinBtn.setAttribute('aria-pressed', String(Boolean(w.topmost)));
-      }
-      const frame = row.querySelector('.window-thumb-frame[data-thumb-hwnd]');
-      if (frame) {
-        frame.dataset.minimized = w.minimized ? '1' : '0';
-        const existingBadge = frame.querySelector('.window-thumb-badge');
-        if (w.minimized && frame.querySelector('img')) {
-          if (!existingBadge) {
-            const badge = document.createElement('span');
-            badge.className = 'window-thumb-badge';
-            badge.textContent = tr('window.minimized');
-            frame.appendChild(badge);
-          }
-        } else if (!w.minimized && existingBadge) {
-          existingBadge.remove();
-        }
-      }
-    }
-    return;
-  }
-
-  windowPopoverList.replaceChildren();
-  const thumbGen = ++windowThumbGeneration;
-  for (const w of group.windows) {
-    const row = document.createElement('div');
-    row.className = `window-row${w.active ? ' is-active' : ''}${w.minimized ? ' is-minimized' : ''}`;
-    row.setAttribute('role', 'listitem');
-    row.dataset.hwnd = w.hwnd;
-    const mainBtn = document.createElement('button');
-    mainBtn.type = 'button';
-    mainBtn.className = 'window-row-main';
-    mainBtn.title = w.title;
-    const dot = document.createElement('span');
-    dot.className = 'window-row-dot';
-    dot.setAttribute('aria-hidden', 'true');
-    const titleSpan = document.createElement('span');
-    titleSpan.className = 'window-row-title';
-    titleSpan.textContent = w.title;
-    if (supportsThumbs) {
-      const head = document.createElement('div');
-      head.className = 'window-row-head';
-      head.append(dot, titleSpan);
-      const frame = document.createElement('div');
-      frame.className = 'window-thumb-frame';
-      frame.dataset.thumbHwnd = w.hwnd;
-      frame.dataset.minimized = w.minimized ? '1' : '0';
-      const cached = windowThumbCache.get(w.hwnd);
-      if (cached) {
-        renderThumbIntoFrame(frame, cached.src, w.minimized, true);
-      } else {
-        const placeholder = document.createElement('span');
-        placeholder.className = 'window-thumb-placeholder';
-        placeholder.textContent = w.minimized ? tr('window.minimized') : tr('window.loadingPreview');
-        frame.appendChild(placeholder);
-      }
-      mainBtn.append(head, frame);
-    } else {
-      mainBtn.append(dot, titleSpan);
-      if (w.active || w.minimized) {
-        const tag = document.createElement('span');
-        tag.className = 'window-row-tag';
-        tag.textContent = w.active ? '当前' : '最小化';
-        mainBtn.appendChild(tag);
-      }
-    }
-    const tools = document.createElement('div');
-    tools.className = 'window-row-tools';
-    for (const [act, glyph, label] of [
-      ['snap-left', '◧', '左半屏'],
-      ['snap-right', '◨', '右半屏'],
-      ['snap-center', '▣', '居中'],
-      ['toggle-topmost', '📌', w.topmost ? '取消窗口置顶' : '窗口置顶 (Pin on Top)'],
-    ]) {
-      const tb = document.createElement('button');
-      tb.type = 'button';
-      tb.className = `window-tool-btn${act === 'toggle-topmost' && w.topmost ? ' is-pinned' : ''}`;
-      tb.dataset.winAct = act;
-      tb.textContent = glyph;
-      tb.title = label;
-      tb.setAttribute('aria-label', `${label} ${w.title}`);
-      if (act === 'toggle-topmost') tb.setAttribute('aria-pressed', String(Boolean(w.topmost)));
-      tools.appendChild(tb);
-    }
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'window-row-close';
-    closeBtn.textContent = '×';
-    closeBtn.title = '关闭窗口';
-    closeBtn.setAttribute('aria-label', `关闭 ${w.title}`);
-    row.append(mainBtn, tools, closeBtn);
-    windowPopoverList.appendChild(row);
-  }
-  if (supportsThumbs) hydrateWindowThumbnails(thumbGen);
-}
-
-let popoverOpenSeq = 0;
-
-function openWindowPopover(ctx) {
-  if (!windowPopover || !ctx?.group?.windows?.length) return;
-  if (isSettingsWindow || !document.querySelector('#launcherPanel').hidden || (folderStackPanel && !folderStackPanel.hidden) || (groupPopover && !groupPopover.hidden) || contextMenuPending || draggingDockId) return;
-  clearTimeout(windowPopoverOpenTimer);
-  clearTimeout(windowPopoverCloseTimer);
-  const seq = ++popoverOpenSeq;
-  const wasOpen = Boolean(windowPopoverState);
-  windowPopoverState = { exeKey: ctx.exeKey, name: ctx.name, target: ctx.target, itemId: ctx.item?.id || null };
-  document.body.classList.add('has-window-popover');
-  if (!wasOpen) {
-    // Keep opacity 0 while the native Dock window expands to popover height so the
-    // preview never renders a clipped frame or jumps during SetWindowPos.
-    windowPopover.classList.add('is-preparing');
-    windowPopover.hidden = false;
-    renderWindowPopover(ctx.group);
-    const finishReveal = () => {
-      if (seq !== popoverOpenSeq || !windowPopoverState || windowPopover.hidden) return;
-      positionWindowPopover(ctx.article);
-      windowPopover.classList.remove('is-preparing');
-    };
-    const expandResult = window.dockAPI?.setPopoverOpen?.(true);
-    Promise.resolve(expandResult).then(() => {
-      if (seq !== popoverOpenSeq || !windowPopoverState || windowPopover.hidden) return;
-      requestAnimationFrame(() => requestAnimationFrame(finishReveal));
-    }).catch(() => finishReveal());
-    return;
-  }
-  windowPopover.classList.remove('is-preparing');
-  windowPopover.hidden = false;
-  renderWindowPopover(ctx.group);
-  positionWindowPopover(ctx.article);
-}
-
-function closeWindowPopover({ notify = true } = {}) {
-  popoverOpenSeq++;
-  windowThumbGeneration++;
-  clearTimeout(windowPopoverOpenTimer);
-  clearTimeout(windowPopoverCloseTimer);
-  windowPopoverOpenTimer = null;
-  windowPopoverCloseTimer = null;
-  if (!windowPopoverState && (!windowPopover || windowPopover.hidden)) return;
-  windowPopoverState = null;
-  document.body.classList.remove('has-window-popover');
-  if (windowPopover) {
-    windowPopover.classList.remove('is-preparing');
-    windowPopover.hidden = true;
-  }
-  if (notify) void window.dockAPI?.setPopoverOpen?.(false);
-}
-
-function scheduleCloseWindowPopover(delay = 180) {
-  clearTimeout(windowPopoverOpenTimer);
-  windowPopoverOpenTimer = null;
-  clearTimeout(windowPopoverCloseTimer);
-  windowPopoverCloseTimer = setTimeout(() => closeWindowPopover(), delay);
-}
-
-dockRow.addEventListener('pointerover', (event) => {
-  if (event.pointerType === 'touch' || isSettingsWindow || draggingDockId || contextMenuPending) return;
-  const article = event.target.closest('.dock-item[data-id], .dock-running-item[data-running-exe]');
-  if (!article) return;
-  const ctx = getArticleWindowContext(article);
-  if (!ctx) {
-    if (windowPopoverState) scheduleCloseWindowPopover(180);
-    else { clearTimeout(windowPopoverOpenTimer); windowPopoverOpenTimer = null; }
-    return;
-  }
-  clearTimeout(windowPopoverCloseTimer);
-  windowPopoverCloseTimer = null;
-  if (windowPopoverState) {
-    if (windowPopoverState.exeKey !== ctx.exeKey) openWindowPopover(ctx);
-    else positionWindowPopover(article);
-    return;
-  }
-  clearTimeout(windowPopoverOpenTimer);
-  windowPopoverOpenTimer = setTimeout(() => {
-    windowPopoverOpenTimer = null;
-    if (!article.isConnected) return;
-    const fresh = getArticleWindowContext(article);
-    if (fresh) openWindowPopover(fresh);
-  }, 260);
-});
-dockRow.addEventListener('pointerleave', () => {
-  clearTimeout(windowPopoverOpenTimer);
-  windowPopoverOpenTimer = null;
-  if (windowPopoverState) scheduleCloseWindowPopover(200);
-});
-windowPopover?.addEventListener('pointerenter', () => {
-  clearTimeout(windowPopoverCloseTimer);
-  windowPopoverCloseTimer = null;
-});
-windowPopover?.addEventListener('pointerleave', () => {
-  if (windowPopoverState) scheduleCloseWindowPopover(180);
-});
-windowPopoverList?.addEventListener('click', async (event) => {
-  const row = event.target.closest('.window-row');
-  const hwnd = row?.dataset?.hwnd;
-  if (!hwnd || !window.dockAPI?.windowAction) return;
-  const toolBtn = event.target.closest('.window-tool-btn[data-win-act]');
-  if (toolBtn) {
-    event.stopPropagation();
-    const act = toolBtn.dataset.winAct;
-    if (act === 'toggle-topmost') {
-      const res = await window.dockAPI.windowAction({
-        action: 'toggle-topmost',
-        hwnd,
-        pinned: toolBtn.classList.contains('is-pinned'),
-      }).catch(() => null);
-      if (res?.ok) {
-        const pinned = res.action === 'pinned';
-        toolBtn.classList.toggle('is-pinned', pinned);
-        toolBtn.setAttribute('aria-pressed', String(pinned));
-        toolBtn.title = pinned ? '取消窗口置顶' : '窗口置顶 (Pin on Top)';
-        showToast(pinned ? '已将该窗口置顶' : '已取消窗口置顶');
-        setTimeout(() => void refreshOpenWindows(), 180);
-      } else if (res?.message) {
-        showToast(res.message);
-      }
-      return;
-    }
-    closeWindowPopover();
-    const res = await window.dockAPI.windowAction({ action: act, hwnd }).catch(() => null);
-    if (res?.ok) {
-      const labelMap = { 'snap-left': '已贴靠左半屏', 'snap-right': '已贴靠右半屏', 'snap-center': '已居中排列' };
-      showToast(labelMap[act] || '已调整窗口布局');
-      setTimeout(() => void refreshOpenWindows(), 180);
-    } else if (res?.message) {
-      showToast(res.message);
-    }
-    return;
-  }
-  if (event.target.closest('.window-row-close')) {
-    const res = await window.dockAPI.windowAction({ action: 'close', hwnd }).catch(() => null);
-    if (res?.ok) {
-      row.remove();
-      if (!windowPopoverList.children.length) closeWindowPopover();
-      else windowPopoverCount.textContent = String(windowPopoverList.children.length);
-      setTimeout(() => void refreshOpenWindows(), 240);
-    } else if (res?.message) {
-      showToast(res.message);
-    }
-    return;
-  }
-  closeWindowPopover();
-  const res = await window.dockAPI.windowAction({ action: 'activate', hwnd }).catch(() => null);
-  if (!res?.ok && res?.message) showToast(res.message);
-  else setTimeout(() => void refreshOpenWindows(), 180);
-});
-windowPopoverTile?.addEventListener('click', async () => {
-  const liveGroup = windowPopoverState?.exeKey ? openWindowsByExe.get(windowPopoverState.exeKey) : null;
-  const hwnds = (liveGroup?.windows?.length
-    ? liveGroup.windows.map(w => w.hwnd)
-    : [...windowPopoverList.querySelectorAll('.window-row[data-hwnd]')].map(r => r.dataset.hwnd)
-  ).filter(Boolean).slice(0, 4);
-  if (hwnds.length < 2 || !window.dockAPI?.windowAction) return;
-  closeWindowPopover();
-  const res = await window.dockAPI.windowAction({ action: 'tile', hwnds }).catch(() => null);
-  if (res?.ok) {
-    showToast(`已并排平铺 ${res.closed || hwnds.length} 个窗口`);
-    setTimeout(() => void refreshOpenWindows(), 220);
-  } else {
-    showToast(res?.message || '无法并排平铺这些窗口');
-  }
-});
-windowPopoverFocus?.addEventListener('click', async () => {
-  const exeKey = windowPopoverState?.exeKey || '';
-  const liveGroup = exeKey ? openWindowsByExe.get(exeKey) : null;
-  const hwnd = liveGroup?.windows?.[0]?.hwnd
-    || windowPopoverList.querySelector('.window-row[data-hwnd]')?.dataset?.hwnd
-    || '';
-  if (!window.dockAPI?.windowAction) return;
-  closeWindowPopover();
-  const res = await window.dockAPI.windowAction({ action: 'minimize-others', target: exeKey, hwnd }).catch(() => null);
-  if (res?.ok) {
-    const n = Number(res.closed) || 0;
-    showToast(n > 0 ? `专注模式：已最小化其余 ${n} 个窗口` : '当前已是唯一可见应用窗口');
-    setTimeout(() => void refreshOpenWindows(), 220);
-  } else {
-    showToast(res?.message || '无法切换到专注模式');
-  }
-});
-windowPopoverNew?.addEventListener('click', async () => {
-  const target = windowPopoverState?.target;
-  const itemId = windowPopoverState?.itemId;
-  closeWindowPopover();
-  if (itemId) { void openItem(itemId, { direct: true, forceNew: true }); return; }
-  if (!target || !window.dockAPI?.openTarget) return;
-  try {
-    const res = await window.dockAPI.openTarget(target);
-    if (!res?.ok) showToast(res?.message || '暂时无法打开新窗口');
-    else setTimeout(() => void refreshOpenWindows(), 450);
-  } catch { showToast('暂时无法打开新窗口'); }
-});
-document.addEventListener('pointerdown', (event) => {
-  if (!windowPopover || windowPopover.hidden) return;
-  if (event.target.closest('#windowPopover') || event.target.closest('.dock')) return;
-  closeWindowPopover();
-});
-
 // Keep one set of handlers as the Dock is rebuilt after edits.
 dockRow.addEventListener('click', event => {
   if (suppressNextDockClick) {
@@ -3482,9 +3048,9 @@ dockRow.addEventListener('click', event => {
     button.blur();
     dockMotion.reset();
   }
-  if (button.id === 'appsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); void launcher.open(); }
-  else if (button.id === 'settingsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); openSettings(); }
-  else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
+  if (button.id === 'appsButton') { closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); void launcher.open(); }
+  else if (button.id === 'settingsButton') { closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); openSettings(); }
+  else if (button.id === 'recycleBinButton') { closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
   else {
     const article = button.closest('.dock-item');
     if (article?.dataset?.driveRoot) {
@@ -3503,7 +3069,6 @@ dockRow.addEventListener('click', event => {
       const group = openWindowsByExe.get(article.dataset.runningExe);
       if (!group) return;
       if (event.shiftKey) {
-        closeWindowPopover();
         void window.dockAPI?.openTarget?.(group.exe).then(res => {
           if (res?.ok) { pulseDockArticle(article); setTimeout(() => void refreshOpenWindows(), 450); }
           else if (res?.message) showToast(res.message);
@@ -3528,7 +3093,6 @@ dockRow.addEventListener('auxclick', event => {
     event.preventDefault();
     const group = openWindowsByExe.get(article.dataset.runningExe);
     if (!group?.exe) return;
-    closeWindowPopover();
     void window.dockAPI?.openTarget?.(group.exe).then(res => {
       if (res?.ok) { pulseDockArticle(article); setTimeout(() => void refreshOpenWindows(), 450); }
       else if (res?.message) showToast(res.message);
@@ -3571,7 +3135,6 @@ dockRow.addEventListener('contextmenu', async event => {
   if (!article) return;
   event.preventDefault();
   if (contextMenuPending) return;
-  closeWindowPopover();
   closeFolderStack();
   closeGroupPopover();
 
@@ -4320,7 +3883,6 @@ function openGroupPopover(groupId) {
   if (!groupPopover) return;
   const group = items.find(entry => entry.id === groupId && entry.type === 'group');
   if (!group) return;
-  closeWindowPopover();
   closeFolderStack({ restoreHeight: false });
   launcher.close(false);
   groupPopoverState = { groupId };
@@ -4437,14 +3999,12 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
     }
   }
   if (!direct && window.dockAPI?.listFolder && isStackCandidate(item.target)) {
-    closeWindowPopover();
     if (folderStackState?.itemId === item.id) { closeFolderStack(); return; }
     try {
       const listing = await window.dockAPI.listFolder(item.target, { sort: 'recent' });
       if (listing?.ok) { openFolderStack(item, listing); return; }
     } catch {}
   }
-  closeWindowPopover();
   closeFolderStack();
   closeGroupPopover();
   if (item.target === 'lume:media-disc') {
@@ -4506,7 +4066,6 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
 }
 
 function openSettings() {
-  closeWindowPopover();
   closeFolderStack({ restoreHeight: false });
   closeGroupPopover({ restoreHeight: false });
   if (!isSettingsWindow && window.dockAPI?.openSettings) {
@@ -4889,7 +4448,7 @@ const launcher = window.createLauncher({
   },
   refreshLibrary: () => scanDesktop({ automatic: true }),
   editIcon: item => void iconEditor.open(item),
-  notify: showToast, beforeOpen: () => { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: () => openAddDialog(null), openSettings,
+  notify: showToast, beforeOpen: () => { closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: () => openAddDialog(null), openSettings,
   restoreDock: () => { void window.dockAPI?.setHeight?.(collapsedHeight()); syncRunningTimer(); },
   addPinned: (item) => {
     if (hasPinnedTarget(item.target)) return false;
@@ -5593,7 +5152,7 @@ function syncActivityState() {
   syncRunningTimer();
   syncSystemInfoTimers();
   renderLyrics();
-  if (!active) { clearDockRowFocus(); resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
+  if (!active) { clearDockRowFocus(); resetDropHint(); clearLaunchAnimations(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
   if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); void refreshRecycleBinState(false); }
 }
 window.dockAPI?.onVisibilityChanged?.(visible => { nativeVisible = visible; syncActivityState(); });
@@ -5625,7 +5184,7 @@ window.addEventListener('resize', () => {
   scheduleReportHitRects();
 });
 dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
-window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
+window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow && !isTopBarWindow && !isMirrorDock) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
@@ -5805,11 +5364,6 @@ document.addEventListener('keydown', event => {
     closeAllStatusFlyouts();
     return;
   }
-  if (windowPopover && !windowPopover.hidden) {
-    event.preventDefault();
-    closeWindowPopover();
-    return;
-  }
   if (groupPopover && !groupPopover.hidden) {
     event.preventDefault();
     closeGroupPopover();
@@ -5869,7 +5423,7 @@ let desktopWheelAccum = 0;
 let desktopWheelLastEventAt = 0;
 function handleDesktopWheel(event) {
   if (!settings.wheelSwitchDesktop || !window.dockAPI?.switchVirtualDesktop) return;
-  if (event.target.closest('.dock-item, .sound-chip, .media-chip, .topbar-media, .window-popover, .tray-proxy-popover')) return;
+  if (event.target.closest('.dock-item, .sound-chip, .media-chip, .topbar-media, .tray-proxy-popover')) return;
   if (dockRow?.classList.contains('is-scrollable') && event.target.closest('#dockRow')) return;
   const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
   const delta = horizontal ? event.deltaX : event.deltaY;
@@ -5901,10 +5455,11 @@ if (!isSettingsWindow) {
   dockShell?.addEventListener('wheel', handleDesktopWheel, { passive: false });
 }
 
-// === Zero-injection System Tray Proxy Popover + Built-in Status Flyouts (Calendar / Volume / Perf) ===
+// === Zero-injection System Tray Proxy + macOS Wi-Fi & Liquid Glass Control Center Flyouts ===
 const trayProxyPopover = document.querySelector('#trayProxyPopover');
 const trayProxyList = document.querySelector('#trayProxyList');
 const trayProxyEmpty = document.querySelector('#trayProxyEmpty');
+const wifiPopover = document.querySelector('#wifiPopover');
 const calendarPopover = document.querySelector('#calendarPopover');
 const volumePopover = document.querySelector('#volumePopover');
 const perfPopover = document.querySelector('#perfPopover');
@@ -5912,23 +5467,43 @@ const focusHubPopover = document.querySelector('#focusHubPopover');
 const eyedropperPopover = document.querySelector('#eyedropperPopover');
 const weatherPopover = document.querySelector('#weatherPopover');
 let trayProxyLoading = false;
+let inlineTrayLastSig = '';
 let calViewYear = new Date().getFullYear();
 let calViewMonth = new Date().getMonth();
 let currentVolumeState = { supported: false, percent: 50, muted: false };
+let latestWifiState = { supported: false, radioOn: false, connectedSsid: null, signal: 0, networks: [] };
+let latestRadioState = { supported: false, wifiAvailable: false, wifiOn: null, bluetoothAvailable: false, bluetoothOn: null };
+let wifiPendingPasswordSsid = '';
 let perfFlyoutTimer = null;
+let flyoutOpenedAt = 0;
+
+function allStatusFlyouts() {
+  return [trayProxyPopover, wifiPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover, weatherPopover];
+}
 
 function hasOpenStatusFlyout() {
-  return [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover, weatherPopover].some(el => el && !el.hidden);
+  return allStatusFlyouts().some(el => el && !el.hidden);
+}
+
+function syncTopBarActiveButtons() {
+  document.querySelector('#tbTrayProxyBtn')?.classList.toggle('is-open', Boolean(trayProxyPopover && !trayProxyPopover.hidden));
+  document.querySelector('#tbWifiBtn')?.classList.toggle('is-open', Boolean(wifiPopover && !wifiPopover.hidden));
+  document.querySelector('#tbControlCenterBtn')?.classList.toggle('is-open', Boolean(volumePopover && !volumePopover.hidden));
+  document.querySelector('#tbClockBtn')?.classList.toggle('is-open', Boolean(calendarPopover && !calendarPopover.hidden));
 }
 
 function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
   const wasOpen = hasOpenStatusFlyout();
   stopEyedropperPolling();
-  for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover, weatherPopover]) {
+  for (const el of allStatusFlyouts()) {
     if (el) el.hidden = true;
   }
+  const passForm = document.querySelector('#wifiPassForm');
+  if (passForm) passForm.hidden = true;
+  wifiPendingPasswordSsid = '';
   clearInterval(perfFlyoutTimer);
   perfFlyoutTimer = null;
+  syncTopBarActiveButtons();
   if (!wasOpen || !restoreWindow) return;
   if (isTopBarWindow) {
     void window.dockAPI?.setTopBarHeight?.(32);
@@ -5945,17 +5520,26 @@ async function openStatusFlyout(targetEl, topBarHeightPx) {
     return false;
   }
   closeAllStatusFlyouts({ restoreWindow: false });
+  flyoutOpenedAt = Date.now();
   if (isTopBarWindow) {
     await window.dockAPI?.setTopBarHeight?.(topBarHeightPx);
   } else {
-    closeWindowPopover();
     closeFolderStack({ restoreHeight: false });
     closeGroupPopover({ restoreHeight: false });
     await window.dockAPI?.setPopoverOpen?.(true);
   }
   targetEl.hidden = false;
+  syncTopBarActiveButtons();
   scheduleReportHitRects();
   return true;
+}
+
+if (isTopBarWindow) {
+  window.addEventListener('blur', () => {
+    if (hasOpenStatusFlyout() && Date.now() - flyoutOpenedAt > 220) {
+      closeAllStatusFlyouts();
+    }
+  });
 }
 
 function resolveLocalTrayIcon(entry) {
@@ -5978,12 +5562,66 @@ function resolveLocalTrayIcon(entry) {
   return '';
 }
 
+function renderTopBarTrayStrip(list) {
+  const strip = document.querySelector('#tbTrayStrip');
+  if (!strip) return;
+  const visible = Array.isArray(list) ? list.slice(0, 10) : [];
+  const sig = visible.map(e => `${e.name}|${e.unread || 0}|${e.icon ? e.icon.length : 0}`).join('§');
+  if (sig === inlineTrayLastSig) return;
+  inlineTrayLastSig = sig;
+  strip.replaceChildren();
+  for (const entry of visible) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'topbar-tray-item';
+    btn.title = `${entry.name}（左键唤起 · 右键菜单）`;
+    const iconSrc = resolveLocalTrayIcon(entry);
+    if (iconSrc) {
+      const img = document.createElement('img');
+      img.className = 'topbar-tray-icon';
+      img.src = iconSrc;
+      img.alt = '';
+      btn.appendChild(img);
+    } else {
+      const glyph = document.createElement('span');
+      glyph.className = 'topbar-tray-glyph';
+      glyph.textContent = (entry.name || '?').slice(0, 1).toUpperCase();
+      btn.appendChild(glyph);
+    }
+    if (Number(entry.unread) > 0) {
+      const num = document.createElement('span');
+      num.className = 'topbar-tray-unread';
+      num.textContent = String(entry.unread);
+      btn.appendChild(num);
+    }
+    btn.addEventListener('click', () => {
+      closeAllStatusFlyouts();
+      void window.dockAPI?.activateSystemTrayIcon?.(entry.name, false);
+    });
+    btn.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      closeAllStatusFlyouts();
+      void window.dockAPI?.activateSystemTrayIcon?.(entry.name, true);
+    });
+    strip.appendChild(btn);
+  }
+}
+
+async function refreshTopBarTrayStrip() {
+  if (!isTopBarWindow || !window.dockAPI?.listSystemTrayIcons) return;
+  try {
+    const res = await window.dockAPI.listSystemTrayIcons();
+    renderTopBarTrayStrip(Array.isArray(res?.items) ? res.items : []);
+  } catch {}
+}
+
 async function refreshTrayProxyList() {
   if (!trayProxyList || trayProxyLoading) return;
   trayProxyLoading = true;
   try {
     const res = await window.dockAPI?.listSystemTrayIcons?.();
     const list = Array.isArray(res?.items) ? res.items : [];
+    if (isTopBarWindow) renderTopBarTrayStrip(list);
     trayProxyList.replaceChildren();
     if (!list.length) {
       if (trayProxyEmpty) trayProxyEmpty.hidden = false;
@@ -6010,7 +5648,7 @@ async function refreshTrayProxyList() {
       }
       const label = document.createElement('span');
       label.className = 'tray-proxy-name';
-      label.textContent = entry.name;
+      label.textContent = Number(entry.unread) > 0 ? `${entry.name} (${entry.unread})` : entry.name;
       btn.appendChild(label);
       btn.addEventListener('click', async () => {
         closeAllStatusFlyouts();
@@ -6031,8 +5669,190 @@ async function refreshTrayProxyList() {
 }
 
 async function openTrayProxyPopover() {
-  if (!(await openStatusFlyout(trayProxyPopover, 310))) return;
+  if (!(await openStatusFlyout(trayProxyPopover, 332))) return;
   await refreshTrayProxyList();
+}
+
+function wifiSignalBars(signal) {
+  const s = Number(signal) || 0;
+  if (s >= 65) return '3';
+  if (s >= 35) return '2';
+  return '1';
+}
+
+function paintWifiAndRadioUI() {
+  const isEn = activeLocale() === 'en-US';
+  const wifiOn = latestWifiState.supported
+    ? Boolean(latestWifiState.radioOn)
+    : (latestRadioState.wifiOn === true);
+  const ssid = latestWifiState.connectedSsid || '';
+  const sig = Number(latestWifiState.signal) || 0;
+
+  const tbWifi = document.querySelector('#tbWifiBtn');
+  if (tbWifi) {
+    tbWifi.dataset.wifiState = !wifiOn ? 'off' : (ssid ? 'on' : 'disconnected');
+    tbWifi.dataset.wifiBars = wifiSignalBars(sig);
+    tbWifi.title = !wifiOn
+      ? (isEn ? 'Wi-Fi: Off (Click to manage)' : 'Wi-Fi：已关闭（点击控制）')
+      : ssid
+        ? `Wi-Fi: ${ssid} (${sig}%)`
+        : (isEn ? 'Wi-Fi: Not Connected' : 'Wi-Fi：未连接（点击选择网络）');
+  }
+  const dockWifi = document.querySelector('#wifiStatus');
+  if (dockWifi) {
+    dockWifi.textContent = ssid ? `📶 ${ssid}` : (wifiOn ? 'Wi-Fi' : (isEn ? 'Wi-Fi Off' : 'Wi-Fi 已关'));
+  }
+
+  const ccWifiToggle = document.querySelector('#ccWifiToggleBtn');
+  const ccWifiSub = document.querySelector('#ccWifiSub');
+  if (ccWifiToggle) {
+    ccWifiToggle.setAttribute('aria-pressed', String(wifiOn));
+    ccWifiToggle.classList.toggle('is-active', wifiOn);
+  }
+  if (ccWifiSub) {
+    ccWifiSub.textContent = !wifiOn
+      ? (isEn ? 'Off' : '已关闭')
+      : ssid || (isEn ? 'Not Connected' : '未连接');
+  }
+
+  const btAvail = Boolean(latestRadioState.bluetoothAvailable);
+  const btOn = latestRadioState.bluetoothOn === true;
+  const ccBtToggle = document.querySelector('#ccBtToggleBtn');
+  const ccBtSub = document.querySelector('#ccBtSub');
+  if (ccBtToggle) {
+    ccBtToggle.setAttribute('aria-pressed', String(btOn));
+    ccBtToggle.classList.toggle('is-active', btOn);
+  }
+  if (ccBtSub) {
+    ccBtSub.textContent = !btAvail
+      ? (isEn ? 'Unavailable' : '未检测到')
+      : btOn
+        ? (isEn ? 'On' : '打开')
+        : (isEn ? 'Off' : '关闭');
+  }
+
+  const sw = document.querySelector('#wifiRadioSwitch');
+  if (sw) sw.setAttribute('aria-checked', String(wifiOn));
+}
+
+function renderWifiFlyout() {
+  const isEn = activeLocale() === 'en-US';
+  const connCard = document.querySelector('#wifiConnectedCard');
+  const connSsid = document.querySelector('#wifiConnectedSsid');
+  const connMeta = document.querySelector('#wifiConnectedMeta');
+  const listEl = document.querySelector('#wifiNetworkList');
+  const headingEl = document.querySelector('#wifiListHeading');
+  const emptyEl = document.querySelector('#wifiEmptyNote');
+  if (!listEl) return;
+
+  paintWifiAndRadioUI();
+  const wifiOn = Boolean(latestWifiState.radioOn);
+  const ssid = latestWifiState.connectedSsid || '';
+  if (connCard) connCard.hidden = !(wifiOn && ssid);
+  if (connSsid) connSsid.textContent = ssid || '--';
+  if (connMeta) connMeta.textContent = isEn ? `Connected · ${latestWifiState.signal || 0}%` : `已连接 · 信号 ${latestWifiState.signal || 0}%`;
+
+  const nets = Array.isArray(latestWifiState.networks) ? latestWifiState.networks : [];
+  const otherNets = nets.filter(n => !n.connected);
+  listEl.replaceChildren();
+  if (!wifiOn) {
+    if (headingEl) headingEl.hidden = true;
+    if (emptyEl) {
+      emptyEl.hidden = false;
+      emptyEl.textContent = isEn ? 'Wi-Fi is turned off. Flip the switch above to enable it.' : 'Wi-Fi 已关闭，拨动上方开关即可重新开启';
+    }
+    return;
+  }
+  if (!otherNets.length && !ssid) {
+    if (headingEl) headingEl.hidden = true;
+    if (emptyEl) {
+      emptyEl.hidden = false;
+      emptyEl.textContent = latestWifiState.error || (isEn ? 'No Wi-Fi networks found nearby.' : '暂未扫描到附近的 Wi-Fi 网络');
+    }
+    return;
+  }
+  if (headingEl) headingEl.hidden = otherNets.length === 0;
+  if (emptyEl) emptyEl.hidden = true;
+
+  for (const net of otherNets) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `wifi-net-row${net.connected ? ' is-connected' : ''}`;
+    row.setAttribute('role', 'listitem');
+    const badge = document.createElement('span');
+    badge.className = 'wifi-net-badge';
+    badge.innerHTML = '<svg viewBox="0 0 20 16" width="13" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.2 5.8a11.5 11.5 0 0 1 15.6 0"/><path d="M5.1 8.8a7.4 7.4 0 0 1 9.8 0"/><path d="M8.1 11.7a3.2 3.2 0 0 1 3.8 0"/><circle cx="10" cy="14" r="1.2" fill="currentColor" stroke="none"/></svg>';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'wifi-net-name';
+    nameEl.textContent = net.ssid;
+    const tags = document.createElement('span');
+    tags.className = 'wifi-net-tags';
+    const pieces = [];
+    if (net.hasProfile) pieces.push(isEn ? 'Saved' : '已保存');
+    if (net.secured) pieces.push('🔒');
+    pieces.push(`${net.signal}%`);
+    tags.textContent = pieces.join(' · ');
+    row.append(badge, nameEl, tags);
+    row.addEventListener('click', () => void handleConnectWifiNetwork(net));
+    listEl.appendChild(row);
+  }
+}
+
+async function refreshWifiAndRadioState(triggerScan = false) {
+  try {
+    const [wifi, radio] = await Promise.all([
+      window.dockAPI?.getWifiState?.(triggerScan).catch(() => null),
+      window.dockAPI?.getRadioStates?.().catch(() => null),
+    ]);
+    if (wifi) latestWifiState = wifi;
+    if (radio) latestRadioState = radio;
+    paintWifiAndRadioUI();
+    if (wifiPopover && !wifiPopover.hidden) renderWifiFlyout();
+  } catch {}
+}
+
+async function openWifiFlyout() {
+  if (!(await openStatusFlyout(wifiPopover, 456))) return;
+  renderWifiFlyout();
+  await refreshWifiAndRadioState(true);
+}
+
+async function handleConnectWifiNetwork(net) {
+  if (!net?.ssid || !window.dockAPI?.connectWifi) return;
+  const passForm = document.querySelector('#wifiPassForm');
+  const passInput = document.querySelector('#wifiPassInput');
+  const passTarget = document.querySelector('#wifiPassTarget');
+  if (passForm) passForm.hidden = true;
+  const res = await window.dockAPI.connectWifi(net.ssid, null).catch(() => null);
+  if (res?.ok) {
+    showToast(res.message || `正在连接 ${net.ssid}…`);
+    setTimeout(() => void refreshWifiAndRadioState(false), 1600);
+    setTimeout(() => void refreshWifiAndRadioState(false), 3600);
+    return;
+  }
+  if (res?.message === 'NEED_PASSWORD' && passForm && passInput) {
+    wifiPendingPasswordSsid = net.ssid;
+    if (passTarget) passTarget.textContent = `连接到 “${net.ssid}”`;
+    passInput.value = '';
+    passForm.hidden = false;
+    passInput.focus();
+    return;
+  }
+  if (res?.message) showToast(res.message);
+}
+
+async function toggleRadioFromUI(kind) {
+  if (!window.dockAPI?.setRadioState) {
+    void window.dockAPI?.openTarget?.(kind === 'bluetooth' ? 'ms-settings:bluetooth' : 'ms-settings:network-wifi');
+    return;
+  }
+  const currentOn = kind === 'bluetooth'
+    ? latestRadioState.bluetoothOn === true
+    : (latestWifiState.supported ? Boolean(latestWifiState.radioOn) : latestRadioState.wifiOn === true);
+  const res = await window.dockAPI.setRadioState(kind, !currentOn).catch(() => null);
+  if (!res?.ok && res?.message) showToast(res.message);
+  setTimeout(() => void refreshWifiAndRadioState(false), 450);
+  setTimeout(() => void refreshWifiAndRadioState(false), 1600);
 }
 
 function renderCalendarFlyout() {
@@ -6209,12 +6029,23 @@ document.querySelector('#ccMixerList')?.addEventListener('click', async (event) 
 });
 
 async function toggleVolumeFlyout() {
-  if (!(await openStatusFlyout(volumePopover, 430))) return;
+  if (!(await openStatusFlyout(volumePopover, 556))) return;
   void refreshSystemVolumeUI();
   void refreshControlCenterBrightness();
   void refreshControlCenterMixer();
+  void refreshWifiAndRadioState(false);
   void refreshKeepAwakeUI();
-  const themeTile = document.querySelector('#ccTileTheme span');
+  if (window.dockAPI?.getMediaState) {
+    void window.dockAPI.getMediaState().then(st => {
+      if (st) {
+        mediaState = st;
+        renderMediaBar();
+      }
+    }).catch(() => {});
+  } else {
+    renderMediaBar();
+  }
+  const themeTile = document.querySelector('#ccTileTheme .cc-round-glyph');
   if (themeTile) themeTile.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
 }
 
@@ -6341,17 +6172,79 @@ document.querySelector('#ccBrightnessSlider')?.addEventListener('input', (event)
 document.querySelector('#ccTileAwake')?.addEventListener('click', () => void toggleKeepAwakeMode());
 document.querySelector('#ccTileTheme')?.addEventListener('click', async () => {
   await toggleSystemAndDockTheme();
-  const sp = document.querySelector('#ccTileTheme span');
+  const sp = document.querySelector('#ccTileTheme .cc-round-glyph');
   if (sp) sp.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
 });
-document.querySelector('#ccTileWifi')?.addEventListener('click', () => {
-  closeAllStatusFlyouts();
-  void window.dockAPI?.openTarget?.('ms-settings:network-wifi');
-});
+document.querySelector('#ccWifiToggleBtn')?.addEventListener('click', () => void toggleRadioFromUI('wifi'));
+document.querySelector('#ccBtToggleBtn')?.addEventListener('click', () => void toggleRadioFromUI('bluetooth'));
+document.querySelector('#ccTileWifi')?.addEventListener('click', () => void openWifiFlyout());
 document.querySelector('#ccTileBluetooth')?.addEventListener('click', () => {
   closeAllStatusFlyouts();
   void window.dockAPI?.openTarget?.('ms-settings:bluetooth');
 });
+document.querySelector('#ccTileScreenshot')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.runSystemAction?.('screenshot');
+});
+document.querySelector('#ccTileEyedropper')?.addEventListener('click', () => void openScreenColorPicker());
+document.querySelector('#ccTileFocus')?.addEventListener('click', () => void openFocusHubFlyout('pomo'));
+document.querySelector('#ccTileQuickSettings')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openQuickSettings?.();
+});
+document.querySelector('#ccOpenSettingsBtn')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  if (isTopBarWindow) void window.dockAPI?.openSettings?.();
+  else openSettings();
+});
+const sendControlCenterMedia = async (action) => {
+  if (!window.dockAPI?.controlMedia) return;
+  await window.dockAPI.controlMedia(action).catch(() => null);
+  if (window.dockAPI?.getMediaState) {
+    setTimeout(() => {
+      void window.dockAPI.getMediaState().then(st => { if (st) { mediaState = st; renderMediaBar(); } }).catch(() => {});
+    }, 260);
+  }
+};
+document.querySelector('#ccMediaPrev')?.addEventListener('click', () => void sendControlCenterMedia('previous'));
+document.querySelector('#ccMediaPlay')?.addEventListener('click', () => void sendControlCenterMedia('play-pause'));
+document.querySelector('#ccMediaNext')?.addEventListener('click', () => void sendControlCenterMedia('next'));
+
+document.querySelector('#wifiRadioSwitch')?.addEventListener('click', () => void toggleRadioFromUI('wifi'));
+document.querySelector('#wifiRefreshBtn')?.addEventListener('click', () => void refreshWifiAndRadioState(true));
+document.querySelector('#wifiDisconnectBtn')?.addEventListener('click', async () => {
+  const res = await window.dockAPI?.disconnectWifi?.().catch(() => null);
+  if (res?.message) showToast(res.message);
+  setTimeout(() => void refreshWifiAndRadioState(false), 600);
+});
+document.querySelector('#wifiPassCancel')?.addEventListener('click', () => {
+  const passForm = document.querySelector('#wifiPassForm');
+  if (passForm) passForm.hidden = true;
+  wifiPendingPasswordSsid = '';
+});
+document.querySelector('#wifiPassForm')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = document.querySelector('#wifiPassInput');
+  const pass = input?.value || '';
+  const ssid = wifiPendingPasswordSsid;
+  if (!ssid || !pass.trim() || !window.dockAPI?.connectWifi) return;
+  const passForm = document.querySelector('#wifiPassForm');
+  if (passForm) passForm.hidden = true;
+  wifiPendingPasswordSsid = '';
+  const res = await window.dockAPI.connectWifi(ssid, pass).catch(() => null);
+  if (res?.message) showToast(res.message);
+  setTimeout(() => void refreshWifiAndRadioState(false), 1800);
+  setTimeout(() => void refreshWifiAndRadioState(false), 4000);
+});
+document.querySelector('#wifiQuickSettingsBtn')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openQuickSettings?.();
+});
+document.querySelector('#wifiOpenSettingsBtn')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openTarget?.('ms-settings:network-wifi');
+});
+
 document.querySelectorAll('[data-shutdown-min]').forEach(btn => {
   btn.addEventListener('click', async () => {
     const mins = Number(btn.dataset.shutdownMin) || 30;
@@ -6373,13 +6266,18 @@ document.querySelector('#trayProxyBtn')?.addEventListener('click', () => void op
 document.querySelector('#tbTrayProxyBtn')?.addEventListener('click', () => void openTrayProxyPopover());
 document.querySelector('#trayProxyClose')?.addEventListener('click', () => closeAllStatusFlyouts());
 document.querySelector('#trayProxyRefresh')?.addEventListener('click', () => void refreshTrayProxyList());
+document.querySelector('#trayProxyPromote')?.addEventListener('click', async () => {
+  const res = await window.dockAPI?.promoteTrayIcons?.().catch(() => null);
+  if (res?.message) showToast(res.message);
+  setTimeout(() => void refreshTrayProxyList(), 400);
+});
 document.querySelector('#trayProxyOverflow')?.addEventListener('click', () => {
   closeAllStatusFlyouts();
   void window.dockAPI?.openNativeTrayOverflow?.();
 });
 document.addEventListener('pointerdown', (event) => {
   if (!hasOpenStatusFlyout()) return;
-  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #weatherPopover, #trayProxyBtn, #tbTrayProxyBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #tbFocusBtn, #tbColorPickerBtn, #screenColorPickerBtn, #weatherStatus, #tbWeatherBtn')) return;
+  if (event.target.closest('#trayProxyPopover, #wifiPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #weatherPopover, #trayProxyBtn, #tbTrayProxyBtn, #tbTrayStrip, #wifiStatus, #tbWifiBtn, #tbControlCenterBtn, #systemTime, #tbClockBtn, #soundStatus, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #screenColorPickerBtn, #weatherStatus, #tbWeatherBtn')) return;
   closeAllStatusFlyouts();
 });
 
@@ -6732,31 +6630,24 @@ if (isTopBarWindow) {
   document.querySelector('#tbNextDesktopBtn')?.addEventListener('click', () => void window.dockAPI?.switchVirtualDesktop?.(1));
   document.querySelector('#tbClockBtn')?.addEventListener('click', () => void toggleCalendarFlyout());
   document.querySelector('#tbLyricsBtn')?.addEventListener('click', () => void window.dockAPI?.openSettings?.());
-  document.querySelector('#tbMediaPrev')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('previous'));
-  document.querySelector('#tbMediaPlay')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('play-pause'));
-  document.querySelector('#tbMediaNext')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('next'));
+  document.querySelector('#tbMediaPrev')?.addEventListener('click', () => void sendControlCenterMedia('previous'));
+  document.querySelector('#tbMediaPlay')?.addEventListener('click', () => void sendControlCenterMedia('play-pause'));
+  document.querySelector('#tbMediaNext')?.addEventListener('click', () => void sendControlCenterMedia('next'));
   document.querySelector('#tbSysMonBtn')?.addEventListener('click', () => void togglePerfFlyout());
-  document.querySelector('#tbWifiBtn')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:network-wifi'));
-  document.querySelector('#tbBluetoothBtn')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:bluetooth'));
-  const tbSound = document.querySelector('#tbSoundBtn');
-  tbSound?.addEventListener('click', () => void toggleVolumeFlyout());
-  tbSound?.addEventListener('wheel', handleVolumeWheel, { passive: false });
-  tbSound?.addEventListener('auxclick', (e) => {
+  document.querySelector('#tbWifiBtn')?.addEventListener('click', () => void openWifiFlyout());
+  const tbControlCenter = document.querySelector('#tbControlCenterBtn');
+  tbControlCenter?.addEventListener('click', () => void toggleVolumeFlyout());
+  tbControlCenter?.addEventListener('wheel', handleVolumeWheel, { passive: false });
+  tbControlCenter?.addEventListener('auxclick', (e) => {
     if (e.button === 1 && window.dockAPI?.adjustVolume) {
       e.preventDefault();
       void Promise.resolve(window.dockAPI.adjustVolume(0, true)).then(() => void refreshSystemVolumeUI());
     }
   });
-  const tbThemeBtn = document.querySelector('#tbThemeToggleBtn');
-  if (tbThemeBtn) {
-    tbThemeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
-    tbThemeBtn.addEventListener('click', () => void toggleSystemAndDockTheme());
-  }
-  document.querySelector('#tbSettingsBtn')?.addEventListener('click', () => void window.dockAPI?.openSettings?.());
 
+  let topBarSlowTick = 0;
   const refreshTopBarTelemetry = async () => {
     updateSystemTime();
-    if (tbThemeBtn) tbThemeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
     const tbLyrics = document.querySelector('#tbLyricsBtn');
     if (tbLyrics) {
       const lines = lyricsLines();
@@ -6786,6 +6677,11 @@ if (isTopBarWindow) {
       }
     } catch {}
     void refreshSystemVolumeUI();
+    if (topBarSlowTick % 2 === 0) {
+      void refreshTopBarTrayStrip();
+      void refreshWifiAndRadioState(false);
+    }
+    topBarSlowTick++;
     try {
       const tbMon = document.querySelector('#tbSysMonBtn');
       if (tbMon && window.dockAPI?.getSystemMonitor) {

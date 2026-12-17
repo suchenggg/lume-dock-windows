@@ -16,6 +16,113 @@ pub struct TrayProxyItem {
     pub y: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub unread: u32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromoteTrayResult {
+    pub ok: bool,
+    pub promoted: usize,
+    pub total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Extracts an unread message count from a tray tooltip like `"微信 (15)"`, `"(3) Discord"`,
+/// or `"QQ - 27条新消息"`. Ignores version numbers (e.g. `v2.0.3`) and large port/year numbers.
+pub fn extract_tray_unread_count(raw: &str) -> u32 {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    // Pattern 1: Leading or trailing parenthesized number: "(15) WeChat" / "微信 (15)" / "微信（15）"
+    for (open, close) in [('(', ')'), ('（', '）'), ('[', ']')] {
+        let mut rest = trimmed;
+        while let Some(s) = rest.find(open) {
+            let after = &rest[s + open.len_utf8()..];
+            if let Some(e) = after.find(close) {
+                let inside = after[..e].trim().trim_end_matches('+');
+                if !inside.is_empty() && inside.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(n) = inside.parse::<u32>() {
+                        if n > 0 && n <= 999 {
+                            return n;
+                        }
+                    }
+                }
+                rest = &after[e + close.len_utf8()..];
+            } else {
+                break;
+            }
+        }
+    }
+    // Pattern 2: Number directly followed by unread/message cue words
+    let lower = trimmed.to_ascii_lowercase();
+    for marker in ["条新消息", "条未读", "条消息", "个未读", " unread", " new message", " messages"] {
+        if let Some(idx) = lower.find(marker) {
+            let prefix = lower[..idx].trim_end();
+            let digits: String = prefix
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            if let Ok(n) = digits.parse::<u32>() {
+                if n > 0 && n <= 999 {
+                    return n;
+                }
+            }
+        }
+    }
+    0
+}
+
+/// Expands Windows 11 `NotifyIconSettings` `ExecutablePath` known-folder GUID prefixes into real paths.
+pub fn expand_known_folder_guid_path(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"');
+    if !trimmed.starts_with('{') {
+        return trimmed.to_string();
+    }
+    let Some(end) = trimmed.find('}') else {
+        return trimmed.to_string();
+    };
+    let guid = trimmed[..=end].to_ascii_uppercase();
+    let tail = trimmed[end + 1..].trim_start_matches(['\\', '/']);
+    let env_or = |key: &str, fallback: &str| {
+        std::env::var(key).unwrap_or_else(|_| fallback.to_string())
+    };
+    let base = match guid.as_str() {
+        "{6D809377-6AF0-444B-8957-A3773F02200E}" => env_or("ProgramFiles", "C:\\Program Files"),
+        "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}" => {
+            env_or("ProgramFiles(x86)", "C:\\Program Files (x86)")
+        }
+        "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}" => {
+            format!("{}\\System32", env_or("SystemRoot", "C:\\Windows"))
+        }
+        "{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}" => {
+            format!("{}\\SysWOW64", env_or("SystemRoot", "C:\\Windows"))
+        }
+        "{F38BF404-1D43-42F2-9305-67DE0B28FC23}" => env_or("SystemRoot", "C:\\Windows"),
+        "{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}" => env_or("LOCALAPPDATA", ""),
+        "{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}" => env_or("APPDATA", ""),
+        "{5E6C858F-0E22-4760-9AFE-EA3317B67173}" => env_or("USERPROFILE", ""),
+        _ => return trimmed.to_string(),
+    };
+    if base.is_empty() {
+        return trimmed.to_string();
+    }
+    if tail.is_empty() {
+        base
+    } else {
+        format!("{}\\{}", base.trim_end_matches(['\\', '/']), tail)
+    }
 }
 
 fn normalize_match_token(raw: &str) -> String {
@@ -209,13 +316,21 @@ pub fn is_third_party_tray_button(auto_id: &str, name: &str) -> bool {
 
 #[cfg(windows)]
 mod platform {
-    use super::{is_third_party_tray_button, TrayProxyItem, TrayProxyListResult};
+    use super::{
+        expand_known_folder_guid_path, extract_tray_unread_count, is_third_party_tray_button,
+        PromoteTrayResult, TrayProxyItem, TrayProxyListResult,
+    };
     use std::collections::HashSet;
+    use std::ffi::c_void;
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_READ, KEY_WRITE, REG_DWORD,
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, TreeScope_Descendants,
@@ -229,6 +344,232 @@ mod platform {
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetCursorPos, GetWindowRect, SetCursorPos,
     };
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegEnumKeyExW(
+            h_key: *mut c_void,
+            dw_index: u32,
+            lp_name: *mut u16,
+            lpcch_name: *mut u32,
+            lp_reserved: *mut u32,
+            lp_class: *mut u16,
+            lpcch_class: *mut u32,
+            lpft_last_write_time: *mut c_void,
+        ) -> u32;
+    }
+
+    const NOTIFY_SETTINGS_ROOT: &str = "Control Panel\\NotifyIconSettings";
+
+    fn wide_nul(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn query_reg_string(hkey: HKEY, name: &str) -> Option<String> {
+        let val_name = wide_nul(name);
+        let mut size = 0u32;
+        unsafe {
+            if RegQueryValueExW(hkey, PCWSTR(val_name.as_ptr()), None, None, None, Some(&mut size))
+                .is_err()
+                || size < 2
+                || size > 32768
+            {
+                return None;
+            }
+            let mut buf = vec![0u16; (size as usize + 1) / 2];
+            if RegQueryValueExW(
+                hkey,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                None,
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut size),
+            )
+            .is_err()
+            {
+                return None;
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let s = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        }
+    }
+
+    fn query_reg_dword(hkey: HKEY, name: &str) -> Option<u32> {
+        let val_name = wide_nul(name);
+        let mut data = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        unsafe {
+            if RegQueryValueExW(
+                hkey,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                None,
+                Some(&mut data as *mut u32 as *mut u8),
+                Some(&mut size),
+            )
+            .is_ok()
+            {
+                Some(data)
+            } else {
+                None
+            }
+        }
+    }
+
+    /// Reads Windows 11 `HKCU\Control Panel\NotifyIconSettings` subkeys to map tray tooltips
+    /// directly to exact `.exe` paths for sharp HD icons.
+    fn read_notify_icon_candidates() -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let root_w = wide_nul(NOTIFY_SETTINGS_ROOT);
+        let mut root_key = HKEY::default();
+        unsafe {
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(root_w.as_ptr()),
+                0,
+                KEY_READ,
+                &mut root_key,
+            )
+            .is_err()
+            {
+                return out;
+            }
+            let mut idx = 0u32;
+            loop {
+                let mut name_buf = [0u16; 256];
+                let mut name_len = name_buf.len() as u32;
+                let rc = RegEnumKeyExW(
+                    root_key.0,
+                    idx,
+                    name_buf.as_mut_ptr(),
+                    &mut name_len,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                if rc != 0 || idx > 512 {
+                    break;
+                }
+                idx += 1;
+                let sub = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+                let sub_w = wide_nul(&sub);
+                let mut sub_key = HKEY::default();
+                if RegOpenKeyExW(root_key, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut sub_key).is_ok() {
+                    if let Some(raw_exe) = query_reg_string(sub_key, "ExecutablePath") {
+                        let exe = expand_known_folder_guid_path(&raw_exe);
+                        if !exe.is_empty() && std::path::Path::new(&exe).exists() {
+                            let tip = query_reg_string(sub_key, "InitialTooltip").unwrap_or_default();
+                            if !tip.is_empty() {
+                                out.push((tip, exe.clone()));
+                            }
+                            if let Some(stem) = std::path::Path::new(&exe)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                            {
+                                out.push((stem.to_string(), exe));
+                            }
+                        }
+                    }
+                    let _ = RegCloseKey(sub_key);
+                }
+            }
+            let _ = RegCloseKey(root_key);
+        }
+        out
+    }
+
+    /// Promotes all Windows 11 system tray entries (`IsPromoted = 1`) under
+    /// `HKCU\Control Panel\NotifyIconSettings` so hidden overflow icons surface to the
+    /// taskbar UIA tree and appear directly on Lume Dock's top status bar.
+    pub fn promote_all_tray_icons() -> PromoteTrayResult {
+        let root_w = wide_nul(NOTIFY_SETTINGS_ROOT);
+        let mut root_key = HKEY::default();
+        unsafe {
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(root_w.as_ptr()),
+                0,
+                KEY_READ,
+                &mut root_key,
+            )
+            .is_err()
+            {
+                return PromoteTrayResult {
+                    ok: false,
+                    promoted: 0,
+                    total: 0,
+                    message: Some("当前系统未找到 Windows 11 托盘配置项（Win10 请在系统任务栏设置中开启“始终显示所有图标”）".into()),
+                };
+            }
+            let mut idx = 0u32;
+            let mut total = 0usize;
+            let mut promoted = 0usize;
+            let val_name = wide_nul("IsPromoted");
+            let one_bytes = 1u32.to_le_bytes();
+            loop {
+                let mut name_buf = [0u16; 256];
+                let mut name_len = name_buf.len() as u32;
+                let rc = RegEnumKeyExW(
+                    root_key.0,
+                    idx,
+                    name_buf.as_mut_ptr(),
+                    &mut name_len,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                if rc != 0 || idx > 512 {
+                    break;
+                }
+                idx += 1;
+                let sub = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+                let sub_w = wide_nul(&sub);
+                let mut sub_key = HKEY::default();
+                if RegOpenKeyExW(
+                    root_key,
+                    PCWSTR(sub_w.as_ptr()),
+                    0,
+                    KEY_READ | KEY_WRITE,
+                    &mut sub_key,
+                )
+                .is_ok()
+                {
+                    let has_exe = query_reg_string(sub_key, "ExecutablePath").is_some();
+                    if has_exe {
+                        total += 1;
+                        if query_reg_dword(sub_key, "IsPromoted").unwrap_or(0) != 1 {
+                            if RegSetValueExW(
+                                sub_key,
+                                PCWSTR(val_name.as_ptr()),
+                                0,
+                                REG_DWORD,
+                                Some(&one_bytes),
+                            )
+                            .is_ok()
+                            {
+                                promoted += 1;
+                            }
+                        }
+                    }
+                    let _ = RegCloseKey(sub_key);
+                }
+            }
+            let _ = RegCloseKey(root_key);
+            PromoteTrayResult {
+                ok: true,
+                promoted,
+                total,
+                message: Some(if promoted > 0 {
+                    format!("已提升 {promoted} 个隐藏后台图标到顶栏可见区")
+                } else {
+                    format!("全部 {total} 个已登记后台图标均处于可见状态")
+                }),
+            }
+        }
+    }
 
     fn find_window_by_class(class_name: &str) -> Option<HWND> {
         let wide: Vec<u16> = class_name.encode_utf16().chain(Some(0)).collect();
@@ -388,6 +729,7 @@ mod platform {
                     if !seen.insert(dedup) {
                         continue;
                     }
+                    let unread = extract_tray_unread_count(&clean_name);
                     items.push(TrayProxyItem {
                         id: format!("tray-{}", items.len()),
                         name: clean_name,
@@ -395,13 +737,15 @@ mod platform {
                         x: cx,
                         y: cy,
                         icon: None,
+                        unread,
                     });
                     if items.len() >= 24 {
                         break;
                     }
                 }
                 if !items.is_empty() {
-                    let mut candidates: Vec<(String, String)> = Vec::new();
+                    // Prioritize exact Win11 NotifyIconSettings ExecutablePath registry entries first
+                    let mut candidates: Vec<(String, String)> = read_notify_icon_candidates();
                     let own_pid = std::process::id();
                     let win_res = crate::win_windows::list_windows(own_pid, "");
                     for w in win_res.windows {
@@ -580,7 +924,10 @@ mod platform {
 }
 
 #[cfg(windows)]
-pub use platform::{activate_system_tray_icon, list_system_tray_icons, open_native_tray_overflow};
+pub use platform::{
+    activate_system_tray_icon, list_system_tray_icons, open_native_tray_overflow,
+    promote_all_tray_icons,
+};
 
 #[cfg(not(windows))]
 pub fn list_system_tray_icons() -> TrayProxyListResult {
@@ -599,6 +946,16 @@ pub fn activate_system_tray_icon(_target_name: &str, _right_click: bool) -> bool
 #[cfg(not(windows))]
 pub fn open_native_tray_overflow() -> bool {
     false
+}
+
+#[cfg(not(windows))]
+pub fn promote_all_tray_icons() -> PromoteTrayResult {
+    PromoteTrayResult {
+        ok: false,
+        promoted: 0,
+        total: 0,
+        message: Some("仅支持 Windows 11 系统托盘".into()),
+    }
 }
 
 #[cfg(test)]
@@ -641,5 +998,22 @@ mod tests {
             match_tray_name_to_target("网易云音乐 - 正在播放", &cands).as_deref(),
             Some("C:\\Program Files\\Netease\\CloudMusic\\cloudmusic.exe")
         );
+    }
+
+    #[test]
+    fn tray_unread_and_known_folder_guid_helpers_work() {
+        assert_eq!(extract_tray_unread_count("微信 (15)"), 15);
+        assert_eq!(extract_tray_unread_count("QQ - 27条新消息"), 27);
+        assert_eq!(extract_tray_unread_count("(3) Discord"), 3);
+        assert_eq!(extract_tray_unread_count("Clash Verge v2.0.3"), 0);
+        assert_eq!(
+            expand_known_folder_guid_path("C:\\Apps\\Tool.exe"),
+            "C:\\Apps\\Tool.exe"
+        );
+        let expanded = expand_known_folder_guid_path(
+            "{6D809377-6AF0-444B-8957-A3773F02200E}\\Tencent\\WeChat\\WeChat.exe",
+        );
+        assert!(expanded.ends_with("Tencent\\WeChat\\WeChat.exe"));
+        assert!(!expanded.starts_with('{'));
     }
 }

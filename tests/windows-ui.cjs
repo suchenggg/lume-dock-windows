@@ -104,25 +104,12 @@ app.whenReady().then(async () => {
     await pause(60);
     assert.deepEqual(windowActions.at(-1), { action: 'activate', hwnd: '2001' });
 
-    // 4. Hovering running pinned icon opens window switcher popover after hover delay
+    // 4. Hovering running pinned icon does not open a window preview popover or expand Dock height
     const collapsedBounds = win.getBounds();
     await js(`(() => { const el = document.querySelector('.dock-item[data-id="vscode"]'); el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); })()`);
-    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-row').length === 2`, 'window popover opens with 2 rows');
-    const expandedBounds = win.getBounds();
-    assert.ok(expandedBounds.height > collapsedBounds.height, 'popover expands window height upward');
-    assert.ok(Math.abs((expandedBounds.y + expandedBounds.height) - (collapsedBounds.y + collapsedBounds.height)) <= 2, 'bottom edge remains anchored');
-
-    // Closing a window row from popover sends close action and removes row
-    await js(`document.querySelector('#windowPopoverList .window-row[data-hwnd="1002"] .window-row-close').click()`);
-    await pause(80);
-    assert.deepEqual(windowActions.at(-1), { action: 'close', hwnd: '1002' });
-    assert.equal(await js(`document.querySelectorAll('#windowPopoverList .window-row').length`), 1);
-
-    // Escape closes popover and restores collapsed height
-    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-    await until(`document.querySelector('#windowPopover').hidden`, 'popover closes on Escape');
-    await pause(80);
-    assert.ok(Math.abs(win.getBounds().height - collapsedBounds.height) <= 2, 'window height restores after closing popover');
+    await pause(340);
+    assert.equal(await js(`document.querySelector('#windowPopover')`), null, 'window preview popover is removed');
+    assert.ok(Math.abs(win.getBounds().height - collapsedBounds.height) <= 2, 'hovering icon keeps Dock collapsed height');
 
     // 5. Right-clicking dynamic running app and choosing pin-running pins it and removes it from dynamic section
     let seenDescriptor = null;
@@ -275,19 +262,6 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.documentElement.dataset.glassStyle`), 'liquid', 'Liquid Glass preset activates optical style');
     assert.equal(await js(`Boolean(document.querySelector('#displayModeSelect option[value="all"]'))`), true, 'All-Displays mode option exists');
 
-    // 15. Zero-flicker popover in-place refresh preserves row DOM nodes across live windows-dirty updates
-    await js(`(() => {
-      const art = document.querySelector('.dock-item[data-id="vscode"]');
-      openWindowPopover(getArticleWindowContext(art));
-    })()`);
-    await until(`!document.querySelector('#windowPopover').hidden && !document.querySelector('#windowPopover').classList.contains('is-preparing')`, 'window popover reveals cleanly after resize settle');
-    await js(`window.__firstPopoverRow = document.querySelector('#windowPopoverList .window-row');`);
-    mockWindows[0].title = '(6) VS Code - Updated';
-    await js(`void refreshOpenWindows(true);`);
-    await until(`document.querySelector('#windowPopoverList .window-row .window-row-title')?.textContent === '(6) VS Code - Updated'`, 'popover updates window title in-place');
-    assert.equal(await js(`document.querySelector('#windowPopoverList .window-row') === window.__firstPopoverRow`), true, 'in-place popover refresh preserves existing DOM nodes without flicker');
-    await js(`closeWindowPopover()`);
-
     // 16. Vertical side Dock (left & right, scrollable & non-scrollable) keeps icons centered inside glass pill and scrolls smoothly
     const measureSideAlignment = async () => js(`(() => {
       const dock = document.querySelector('#dock');
@@ -371,25 +345,7 @@ app.whenReady().then(async () => {
     await js(`commitItems([
       { id: 'vscode', name: 'VS Code', target: 'C:\\\\Desktop\\\\Code.lnk', color: 'blue', glyph: 'V', pinned: true },
     ]); renderDock(); void refreshOpenWindows(true);`);
-    await until(`document.querySelector('.dock-item[data-id="vscode"].is-running') !== null`, 'vscode running ready for snap toolbar test');
-    await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
-    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-tool-btn').length === 8 && !document.querySelector('#windowPopoverTile').hidden`, 'window popover renders snap/pin tool buttons and multi-window tile button');
-    await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').click()`);
-    await until(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').classList.contains('is-pinned')`, 'toggle-topmost pins window card live');
-    assert.equal(windowActions.at(-1).action, 'toggle-topmost');
-    await js(`document.querySelector('#windowPopoverTile').click()`);
-    await until(`document.querySelector('#windowPopover').hidden`, 'tile button closes popover');
-    assert.deepEqual(windowActions.at(-1), { action: 'tile', hwnds: ['5001', '5002'] });
-    await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
-    await until(`!document.querySelector('#windowPopover').hidden`, 'reopen popover for focus mode');
-    await js(`document.querySelector('#windowPopoverFocus').click()`);
-    await until(`document.querySelector('#windowPopover').hidden`, 'focus button closes popover');
-    assert.equal(windowActions.at(-1).action, 'minimize-others');
-    await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
-    await until(`!document.querySelector('#windowPopover').hidden`, 'reopen popover for snap-left');
-    await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="snap-left"]').click()`);
-    await until(`document.querySelector('#windowPopover').hidden`, 'snap-left closes popover after snapping');
-    assert.deepEqual(windowActions.at(-1), { action: 'snap-left', hwnd: '5001' });
+    await until(`document.querySelector('.dock-item[data-id="vscode"].is-running') !== null`, 'vscode running ready for auto-profile test');
 
     // Auto-Profile switches automatically when foreground window matches profile matchApps rule
     await js(`(() => {
@@ -406,7 +362,7 @@ app.whenReady().then(async () => {
     await js(`void refreshOpenWindows(true)`);
     await until(`profileState.activeId === 'dev-auto' && items.some(i => i.id === 'dev-term')`, 'auto-profile switches Dock when foreground app matches rule');
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & snap/pin toolbar, pin-from-running, smart dodge toggle, Dock Profiles & Auto-Profile, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll & zero-flicker popover.');
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, no hover window popover, pin-from-running, smart dodge toggle, Dock Profiles & Auto-Profile, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle & side scroll.');
     app.exit(0);
   } catch (error) {
     console.error(error);

@@ -990,7 +990,7 @@ pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw
         return;
     };
     let sf = disp.scale_factor.max(0.5);
-    let bar_h = raw_height.clamp(32, 360);
+    let bar_h = raw_height.clamp(32, 560);
     let dip_rect = Rect {
         x: disp.bounds.x,
         y: disp.bounds.y,
@@ -1013,6 +1013,9 @@ pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw
         }
     };
     apply_rect_to_window(&existing, dip_rect, phys_rect, true);
+    if bar_h > 32 {
+        let _ = existing.set_focus();
+    }
 }
 
 pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
@@ -1168,10 +1171,6 @@ pub fn spawn_background_monitor(
         let mut last_displays_at = past;
         let mut last_dirty_emit = past;
         #[cfg(windows)]
-        let mut last_thumb_prewarm = past;
-        #[cfg(windows)]
-        let mut prev_fg_hwnd: usize = 0;
-        #[cfg(windows)]
         let mut last_taskbar_guard = past;
         #[cfg(windows)]
         let mut last_topmost_guard = past;
@@ -1272,24 +1271,6 @@ pub fn spawn_background_monitor(
                     last_list_seq = list_seq;
                     last_dirty_emit = Instant::now();
                     let _ = app.emit("dock:windows-dirty", list_seq);
-                }
-
-                // Pre-capture crisp window snapshots on minimize start & foreground switch so
-                // hovering minimized windows in the Dock still shows their last live preview frame.
-                let min_hwnd = events.take_minimize_hwnd();
-                if min_hwnd != 0 {
-                    crate::win_windows::prewarm_window_thumbnail(min_hwnd);
-                }
-                if fg_changed && last_thumb_prewarm.elapsed() >= Duration::from_millis(700) {
-                    let cur_fg = events.fg_hwnd();
-                    if prev_fg_hwnd != 0 && prev_fg_hwnd != cur_fg {
-                        crate::win_windows::prewarm_window_thumbnail(prev_fg_hwnd);
-                    }
-                    if cur_fg != 0 {
-                        crate::win_windows::prewarm_window_thumbnail(cur_fg);
-                        prev_fg_hwnd = cur_fg;
-                    }
-                    last_thumb_prewarm = Instant::now();
                 }
 
                 // Refresh display geometry only every 2s or when foreground changes (avoids 20Hz EnumDisplayMonitors)
