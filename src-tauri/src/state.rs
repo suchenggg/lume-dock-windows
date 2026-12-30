@@ -596,6 +596,7 @@ pub struct MirrorDockRuntime {
     pub hit_rects_version: u64,
     pub auto_hide_policy: AutoHidePolicy,
     pub dodge_occluded: bool,
+    pub desktop_hidden: bool,
     pub fullscreen_policy: FullscreenPolicy,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub last_ignore_cursor: Option<bool>,
@@ -609,6 +610,7 @@ pub struct RuntimeState {
     pub panel_height: i32,
     pub auto_hide: bool,
     pub dodge_window: bool,
+    pub desktop_only: bool,
     pub hide_taskbar: bool,
     pub taskbar_mode: String,
     pub top_bar_enabled: bool,
@@ -616,6 +618,7 @@ pub struct RuntimeState {
     pub boss_key: String,
     pub clipboard_history_enabled: bool,
     pub dodge_occluded: bool,
+    pub desktop_hidden: bool,
     pub fullscreen_hide: bool,
     pub context_menu_open: bool,
     pub settings_open: bool,
@@ -642,6 +645,7 @@ impl RuntimeState {
     pub fn new() -> Self {
         Self {
             panel_height: 600,
+            desktop_only: true,
             fullscreen_hide: true,
             display_mode: "primary".to_string(),
             taskbar_mode: "off".to_string(),
@@ -654,7 +658,14 @@ impl RuntimeState {
         }
     }
 
+    pub fn is_hidden_by_policy(&self) -> bool {
+        self.fullscreen_policy.should_hide() || (self.desktop_only && self.desktop_hidden)
+    }
+
     pub fn is_effective_auto_hide(&self) -> bool {
+        if self.desktop_only && self.desktop_hidden {
+            return false;
+        }
         self.auto_hide || (self.dodge_window && self.dodge_occluded)
     }
 
@@ -937,5 +948,20 @@ mod tests {
             false,
             true
         ));
+    }
+
+    #[test]
+    fn desktop_only_hides_and_suppresses_edge_auto_reveal_over_apps() {
+        let mut st = RuntimeState::new();
+        assert!(st.desktop_only);
+        assert!(!st.is_hidden_by_policy());
+        st.auto_hide = true;
+        st.desktop_hidden = true;
+        assert!(st.is_hidden_by_policy());
+        // Must NOT allow edge auto-hide reveal while hidden behind an open app window
+        assert!(!st.is_effective_auto_hide());
+        st.desktop_hidden = false;
+        assert!(!st.is_hidden_by_policy());
+        assert!(st.is_effective_auto_hide());
     }
 }

@@ -98,6 +98,7 @@
       void invoke('cmd_set_hit_rects', { rects: Array.isArray(rects) ? rects : [] }).catch(() => {});
     },
     setLayout: (layout) => invoke('cmd_set_layout', { layout }),
+    setDesktopOnly: (enabled) => invoke('cmd_set_desktop_only', { enabled: enabled === true }),
     setFullscreenHide: (enabled) => invoke('cmd_set_fullscreen_hide', { enabled: enabled === true }),
     setDodgeWindow: (enabled) => invoke('cmd_set_dodge_window', { enabled: enabled === true }),
     getRunningTargets: (targets) => invoke('cmd_get_running_targets', { targets: Array.isArray(targets) ? targets : [] }),
@@ -127,6 +128,7 @@
     pendingDesktopImports: () => invoke('cmd_pending_desktop_imports'),
     acknowledgeDesktopImport: (id, trashSource = false) => invoke('cmd_acknowledge_desktop_import', { id: String(id || ''), trashSource: trashSource === true }),
     onTrayOpenSettings: (cb) => subscribe('tray:open-settings', () => cb()),
+    onTrayDesktopOnly: (cb) => subscribe('tray:desktop-only', (v) => cb(Boolean(v))),
     onTrayAutoHide: (cb) => subscribe('tray:auto-hide', (v) => cb(Boolean(v))),
     onTrayDodgeWindow: (cb) => subscribe('tray:dodge-window', (v) => cb(Boolean(v))),
     onTrayHideTaskbar: (cb) => subscribe('tray:hide-taskbar', (v) => cb(Boolean(v))),

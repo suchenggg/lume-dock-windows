@@ -34,10 +34,12 @@ mod platform {
         MDT_EFFECTIVE_DPI,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::core::PCWSTR;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-        GWL_EXSTYLE, GWL_STYLE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        EnumWindows, FindWindowExW, GetClassNameW, GetCursorPos, GetForegroundWindow,
+        GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, IsZoomed, GWL_EXSTYLE, GWL_STYLE, WS_CAPTION, WS_EX_APPWINDOW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     pub fn enumerate_displays() -> Vec<DisplayInfo> {
@@ -177,7 +179,31 @@ mod platform {
                 | "Shell_SecondaryTrayWnd"
                 | "Shell_InputSwitchTopLevelWindow"
                 | "NotifyIconOverflowWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
+                | "XamlExplorerHostIslandWindow"
+                | "Windows.UI.Core.CoreWindow"
+                | "Internet Explorer_Hidden"
         )
+    }
+
+    /// Returns true if `hwnd` is the Windows desktop surface window hosting `SHELLDLL_DefView`.
+    /// Because `EnumWindows` traverses strictly in top-to-bottom Z-order, hitting this window
+    /// means all subsequent windows sit behind the desktop wallpaper (e.g. after `Win+D`).
+    fn is_desktop_host_window(hwnd: HWND, cls: &str) -> bool {
+        if cls != "Progman" && cls != "WorkerW" {
+            return false;
+        }
+        let defview: Vec<u16> = "SHELLDLL_DefView".encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            FindWindowExW(
+                hwnd,
+                HWND::default(),
+                PCWSTR(defview.as_ptr()),
+                PCWSTR::null(),
+            )
+            .map(|child| !child.0.is_null())
+            .unwrap_or(false)
+        }
     }
 
     fn is_cloaked(hwnd: HWND) -> bool {
@@ -218,12 +244,14 @@ mod platform {
         pub own: bool,
         pub fullscreen: bool,
         pub occluded: bool,
+        pub has_visible_app: bool,
     }
 
     pub fn probe_foreground_and_dodge(
         own_pid: u32,
         target_phys_pt: Point,
         dock_phys_rect: Option<RECT>,
+        check_desktop_apps: bool,
     ) -> ProbeOutcome {
         unsafe {
             let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -237,6 +265,13 @@ mod platform {
                 },
                 MONITOR_DEFAULTTONEAREST,
             );
+            let mut target_mon_info = MONITORINFOEXW::default();
+            target_mon_info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+            let target_mon_rc = if GetMonitorInfoW(target_mon, &mut target_mon_info.monitorInfo as *mut _).as_bool() {
+                Some(target_mon_info.monitorInfo.rcMonitor)
+            } else {
+                None
+            };
             if !fg.0.is_null() {
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(fg, Some(&mut pid));
@@ -254,30 +289,54 @@ mod platform {
                         if GetWindowRect(fg, &mut rc).is_ok()
                             && GetMonitorInfoW(fg_mon, &mut minfo.monitorInfo as *mut _).as_bool()
                         {
+                            let ext = visual_rect(fg).unwrap_or(rc);
                             let style = GetWindowLongW(fg, GWL_STYLE) as u32;
                             let no_caption = (style & WS_CAPTION.0) == 0;
                             let maximized = IsZoomed(fg).as_bool();
                             let mon = minfo.monitorInfo.rcMonitor;
-                            let covers = rc.left <= mon.left + 2
-                                && rc.top <= mon.top + 2
-                                && rc.right >= mon.right - 2
-                                && rc.bottom >= mon.bottom - 2;
-                            fullscreen = fg_mon == target_mon && no_caption && !maximized && covers;
+                            let work = minfo.monitorInfo.rcWork;
+                            let covers = ext.left <= mon.left + 2
+                                && ext.top <= mon.top + 2
+                                && ext.right >= mon.right - 2
+                                && ext.bottom >= mon.bottom - 2;
+                            let covers_taskbar = (mon.bottom - work.bottom >= 8 && ext.bottom >= mon.bottom - 2)
+                                || (work.top - mon.top >= 8 && ext.top <= mon.top + 2)
+                                || (work.left - mon.left >= 8 && ext.left <= mon.left + 2)
+                                || (mon.right - work.right >= 8 && ext.right >= mon.right - 2);
+                            // Catches classic borderless fullscreen, games, AND Chromium/Edge/Firefox
+                            // HTML5/F11 fullscreen videos (which often keep WS_CAPTION set).
+                            fullscreen = fg_mon == target_mon
+                                && covers
+                                && (no_caption || !maximized || covers_taskbar);
                         }
                     }
                 }
             }
 
             let mut occluded = false;
-            if let Some(dock_rc) = dock_phys_rect {
+            let mut has_visible_app = false;
+            if dock_phys_rect.is_some() || check_desktop_apps {
                 struct Ctx {
                     own_pid: u32,
-                    dock_rc: RECT,
+                    dock_rc: Option<RECT>,
+                    mon_rc: Option<RECT>,
+                    check_desktop_apps: bool,
                     occluded: bool,
+                    has_visible_app: bool,
                 }
                 unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
                     let ctx = &mut *(lparam.0 as *mut Ctx);
                     if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                        return BOOL(1);
+                    }
+                    let mut cls_buf = [0u16; 256];
+                    let len = GetClassNameW(hwnd, &mut cls_buf);
+                    let cls = String::from_utf16_lossy(&cls_buf[..len.max(0) as usize]);
+                    // Stop at the desktop surface window: everything beneath it is behind the wallpaper (Win+D)
+                    if is_desktop_host_window(hwnd, &cls) {
+                        return BOOL(0);
+                    }
+                    if is_shell_class(&cls) || is_cloaked(hwnd) {
                         return BOOL(1);
                     }
                     let mut pid = 0u32;
@@ -286,39 +345,70 @@ mod platform {
                         return BOOL(1);
                     }
                     let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                    if (ex & WS_EX_TOOLWINDOW.0) != 0 && (ex & WS_EX_APPWINDOW.0) == 0 {
+                    let is_app = (ex & WS_EX_APPWINDOW.0) != 0;
+                    if (ex & WS_EX_TOOLWINDOW.0) != 0 && !is_app {
                         return BOOL(1);
                     }
-                    if (ex & WS_EX_NOACTIVATE.0) != 0 {
+                    if (ex & WS_EX_NOACTIVATE.0) != 0 && !is_app {
                         return BOOL(1);
                     }
-                    let mut cls_buf = [0u16; 256];
-                    let len = GetClassNameW(hwnd, &mut cls_buf);
-                    let cls = String::from_utf16_lossy(&cls_buf[..len.max(0) as usize]);
-                    if is_shell_class(&cls) || is_cloaked(hwnd) {
+                    // Ignore click-through layered overlays (FPS counters, desktop widgets, etc.)
+                    let click_through_mask = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+                    if (ex & click_through_mask) == click_through_mask && !is_app {
                         return BOOL(1);
                     }
                     if let Some(w) = visual_rect(hwnd) {
-                        if (w.right - w.left) >= 40
-                            && (w.bottom - w.top) >= 40
-                            && w.left < ctx.dock_rc.right
-                            && w.right > ctx.dock_rc.left
-                            && w.top < ctx.dock_rc.bottom
-                            && w.bottom > ctx.dock_rc.top
-                        {
-                            ctx.occluded = true;
-                            return BOOL(0);
+                        let ww = w.right - w.left;
+                        let wh = w.bottom - w.top;
+                        if ww >= 40 && wh >= 40 {
+                            if let Some(dock_rc) = ctx.dock_rc {
+                                if w.left < dock_rc.right
+                                    && w.right > dock_rc.left
+                                    && w.top < dock_rc.bottom
+                                    && w.bottom > dock_rc.top
+                                {
+                                    ctx.occluded = true;
+                                }
+                            }
+                            if ctx.check_desktop_apps
+                                && !ctx.has_visible_app
+                                && ww >= 80
+                                && wh >= 80
+                                && GetWindowTextLengthW(hwnd) > 0
+                            {
+                                let on_target_mon = if let Some(mrc) = ctx.mon_rc {
+                                    let ox = w.right.min(mrc.right) - w.left.max(mrc.left);
+                                    let oy = w.bottom.min(mrc.bottom) - w.top.max(mrc.top);
+                                    // Require >= 40x40px overlap so adjacent-monitor window shadow
+                                    // bleed never falsely hides a clean desktop monitor.
+                                    ox >= 40 && oy >= 40
+                                } else {
+                                    true
+                                };
+                                if on_target_mon {
+                                    ctx.has_visible_app = true;
+                                }
+                            }
                         }
+                    }
+                    if (ctx.dock_rc.is_none() || ctx.occluded)
+                        && (!ctx.check_desktop_apps || ctx.has_visible_app)
+                    {
+                        return BOOL(0);
                     }
                     BOOL(1)
                 }
                 let mut ctx = Ctx {
                     own_pid,
-                    dock_rc,
+                    dock_rc: dock_phys_rect,
+                    mon_rc: target_mon_rc,
+                    check_desktop_apps,
                     occluded: false,
+                    has_visible_app: false,
                 };
                 let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
                 occluded = ctx.occluded;
+                has_visible_app = ctx.has_visible_app;
             }
 
             if !prev.0.is_null() {
@@ -328,6 +418,7 @@ mod platform {
                 own,
                 fullscreen,
                 occluded,
+                has_visible_app,
             }
         }
     }
@@ -771,7 +862,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
     let displays = enumerate_all_displays(app);
     let (mode, layout, should_show) = {
         let g = state.lock().unwrap();
-        let show = !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide();
+        let show = !g.is_effective_auto_hide() && !g.is_hidden_by_policy();
         (g.display_mode.clone(), g.layout.clone(), show)
     };
 
@@ -896,7 +987,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 g.top_bar_enabled,
                 g.display_mode.clone(),
                 g.current_display_id.clone(),
-                g.fullscreen_policy.should_hide() && !g.settings_open,
+                g.is_hidden_by_policy() && !g.settings_open,
             )
         };
         if !enabled {
@@ -971,7 +1062,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
 fn should_show_hidden_guard(state: &Arc<Mutex<RuntimeState>>) -> bool {
     state
         .lock()
-        .map(|g| g.fullscreen_policy.should_hide() && !g.settings_open)
+        .map(|g| g.is_hidden_by_policy() && !g.settings_open)
         .unwrap_or(false)
 }
 
@@ -1064,7 +1155,7 @@ pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden
         if !hidden {
             g.auto_hide_policy.reset();
         }
-        let show = !hidden && !g.fullscreen_policy.should_hide() && !g.is_effective_auto_hide();
+        let show = !hidden && !g.is_hidden_by_policy() && !g.is_effective_auto_hide();
         (g.top_bar_enabled, show)
     };
     if hidden {
@@ -1074,7 +1165,8 @@ pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden
         }
     } else {
         set_all_docks_visible(app, state, should_show_main);
-        if top_bar_enabled {
+        let top_hidden = should_show_hidden_guard(state);
+        if top_bar_enabled && !top_hidden {
             if let Some(tb) = app.get_webview_window("topbar") {
                 set_dock_visible(&tb, true);
             }
@@ -1089,7 +1181,7 @@ pub fn reassert_all_overlays_topmost(app: &AppHandle, state: &Arc<Mutex<RuntimeS
     {
         let (skip, mirror_labels, top_bar_enabled) = {
             let g = state.lock().unwrap();
-            let skip = g.boss_hidden || g.fullscreen_policy.should_hide();
+            let skip = g.boss_hidden || g.is_hidden_by_policy();
             (skip, g.mirrors.keys().cloned().collect::<Vec<_>>(), g.top_bar_enabled)
         };
         if skip {
@@ -1200,6 +1292,7 @@ pub fn spawn_background_monitor(
                 settings_open,
                 _auto_hide,
                 dodge,
+                desktop_only,
                 fs_hide,
                 display_mode,
                 media_enabled,
@@ -1217,6 +1310,7 @@ pub fn spawn_background_monitor(
                     g.settings_open,
                     g.auto_hide,
                     g.dodge_window,
+                    g.desktop_only,
                     g.fullscreen_hide,
                     g.display_mode.clone(),
                     g.media_enabled,
@@ -1298,16 +1392,18 @@ pub fn spawn_background_monitor(
                 }
                 let displays = &cached_displays;
 
-                // Event-driven foreground & Smart Dodge probe (with slow safety heartbeat)
+                // Event-driven foreground, Desktop-Only & Smart Dodge probe (with slow safety heartbeat)
                 let fallback_interval = if events.is_hook_active() {
-                    Duration::from_millis(4000)
-                } else if dodge {
-                    Duration::from_millis(750)
+                    Duration::from_millis(2000)
+                } else if dodge || desktop_only {
+                    Duration::from_millis(650)
                 } else {
                     Duration::from_millis(2000)
                 };
                 let event_triggered = fg_changed && last_probe.elapsed() >= Duration::from_millis(45);
-                if (fs_hide || dodge) && (event_triggered || last_probe.elapsed() >= fallback_interval) {
+                let should_probe =
+                    (fs_hide || dodge || desktop_only) && (event_triggered || last_probe.elapsed() >= fallback_interval);
+                if should_probe {
                     last_fg_seq = fg_seq;
                     last_probe = Instant::now();
                     let (layout, current_id) = {
@@ -1356,8 +1452,10 @@ pub fn spawn_background_monitor(
                             std::process::id(),
                             target_pt,
                             dodge_rect,
+                            desktop_only,
                         );
-                        let mut need_show = false;
+                        let mut need_show_dock = false;
+                        let mut need_show_topbar = false;
                         let mut need_hide = false;
                         {
                             let mut g = state.lock().unwrap();
@@ -1365,24 +1463,42 @@ pub fn spawn_background_monitor(
                                 let was_hidden = g.fullscreen_policy.should_hide();
                                 g.fullscreen_policy.update(outcome.fullscreen);
                                 if settings_open {
-                                    need_show = true;
+                                    need_show_dock = true;
+                                    need_show_topbar = g.top_bar_enabled;
                                 } else if g.fullscreen_policy.should_hide() {
                                     need_hide = true;
-                                } else if was_hidden {
+                                } else if was_hidden && !(g.desktop_only && g.desktop_hidden) {
                                     g.auto_hide_policy.reset();
-                                    need_show = true;
+                                    need_show_dock = !g.auto_hide;
+                                    need_show_topbar = g.top_bar_enabled;
                                 }
+                            }
+                            if desktop_only {
+                                let next_desktop_hidden = outcome.fullscreen || (outcome.has_visible_app && !outcome.own);
+                                let was_dh = g.desktop_hidden;
+                                g.desktop_hidden = next_desktop_hidden;
+                                if settings_open || expanded || ctx_open || pop_open {
+                                    // Keep visible while user explicitly interacts with Lume modal/launcher/settings
+                                } else if g.desktop_hidden {
+                                    need_hide = true;
+                                } else if was_dh && !g.fullscreen_policy.should_hide() {
+                                    g.auto_hide_policy.reset();
+                                    need_show_dock = !g.auto_hide;
+                                    need_show_topbar = g.top_bar_enabled;
+                                }
+                            } else if g.desktop_hidden {
+                                g.desktop_hidden = false;
                             }
                             if dodge && outcome.occluded != g.dodge_occluded {
                                 g.dodge_occluded = outcome.occluded;
                                 if !g.dodge_occluded
                                     && !g.auto_hide
-                                    && !g.fullscreen_policy.should_hide()
+                                    && !g.is_hidden_by_policy()
                                     && !expanded
                                     && !settings_open
                                 {
                                     g.auto_hide_policy.reset();
-                                    need_show = true;
+                                    need_show_dock = true;
                                 }
                             }
                         }
@@ -1392,10 +1508,14 @@ pub fn spawn_background_monitor(
                                 set_dock_visible(&tb, false);
                             }
                             last_ignore_cursor = None;
-                        } else if need_show {
-                            set_dock_visible(&win, true);
-                            if let Some(tb) = app.get_webview_window("topbar") {
-                                set_dock_visible(&tb, true);
+                        } else {
+                            if need_show_dock {
+                                set_dock_visible(&win, true);
+                            }
+                            if need_show_topbar {
+                                if let Some(tb) = app.get_webview_window("topbar") {
+                                    set_dock_visible(&tb, true);
+                                }
                             }
                         }
                     }
@@ -1418,21 +1538,10 @@ pub fn spawn_background_monitor(
                 last_hit_version = hit_version;
                 last_modal_open = modal_open;
 
-                let visible = win.is_visible().unwrap_or(true);
-                let effective_auto = {
-                    let g = state.lock().unwrap();
-                    if !modal_open && g.fullscreen_policy.should_hide() {
-                        if visible {
-                            set_dock_visible(&win, false);
-                            last_ignore_cursor = None;
-                        }
-                        continue;
-                    }
-                    g.is_effective_auto_hide()
-                };
-
                 // Multi-monitor cursor follow uses physical coordinates directly so mixed-DPI
-                // displays whose DIP ranges overlap never misroute or bounce.
+                // displays whose DIP ranges overlap never misroute or bounce. Keep this above
+                // the policy-hide short-circuit so moving from an occupied monitor to an empty
+                // desktop monitor still switches displays under Desktop-Only mode.
                 if cursor_switch_allowed {
                     if let Some((px, py)) = cursor_phys {
                         let switched = {
@@ -1461,8 +1570,9 @@ pub fn spawn_background_monitor(
                             apply_dock_bounds(&win, &state, &app);
                             let should_show_now = {
                                 let g = state.lock().unwrap();
-                                (!g.is_effective_auto_hide() || g.settings_open)
-                                    && !g.fullscreen_policy.should_hide()
+                                !g.desktop_only
+                                    && (!g.is_effective_auto_hide() || g.settings_open)
+                                    && !g.is_hidden_by_policy()
                             };
                             if should_show_now && !win.is_visible().unwrap_or(true) {
                                 set_dock_visible(&win, true);
@@ -1471,87 +1581,107 @@ pub fn spawn_background_monitor(
                     }
                 }
 
-                if !modal_open && effective_auto {
-                    if let Some(cursor) = platform::cursor_dip_point(displays) {
-                        let cur_vis = win.is_visible().unwrap_or(true);
-                        let desired = {
-                            let mut g = state.lock().unwrap();
-                            let disp = cursor_phys
-                                .and_then(|(px, py)| {
-                                    select_display_by_phys(
-                                        &g.display_mode,
-                                        displays,
-                                        Some(Point { x: px, y: py }),
-                                        g.current_display_id.as_deref(),
+                let visible = win.is_visible().unwrap_or(true);
+                let (blocked_by_policy, effective_auto) = {
+                    let g = state.lock().unwrap();
+                    (
+                        !modal_open && g.is_hidden_by_policy(),
+                        g.is_effective_auto_hide(),
+                    )
+                };
+                if blocked_by_policy {
+                    if visible {
+                        set_dock_visible(&win, false);
+                        last_ignore_cursor = None;
+                    }
+                    if let Some(tb) = app.get_webview_window("topbar") {
+                        if tb.is_visible().unwrap_or(false) {
+                            set_dock_visible(&tb, false);
+                        }
+                    }
+                } else {
+                    if !modal_open && effective_auto {
+                        if let Some(cursor) = platform::cursor_dip_point(displays) {
+                            let cur_vis = win.is_visible().unwrap_or(true);
+                            let desired = {
+                                let mut g = state.lock().unwrap();
+                                let disp = cursor_phys
+                                    .and_then(|(px, py)| {
+                                        select_display_by_phys(
+                                            &g.display_mode,
+                                            displays,
+                                            Some(Point { x: px, y: py }),
+                                            g.current_display_id.as_deref(),
+                                        )
+                                    })
+                                    .or_else(|| {
+                                        select_display(
+                                            &g.display_mode,
+                                            displays,
+                                            Some(cursor),
+                                            g.current_display_id.as_deref(),
+                                        )
+                                    })
+                                    .cloned();
+                                if let Some(d) = disp {
+                                    let bounds = compute_dock_bounds(
+                                        d.work_area,
+                                        &g.layout,
+                                        false,
+                                        g.panel_height,
+                                        false,
+                                    );
+                                    let pos = g.layout.position;
+                                    g.auto_hide_policy.update(
+                                        cursor,
+                                        bounds,
+                                        d.bounds,
+                                        d.work_area,
+                                        cur_vis,
+                                        now_ms(),
+                                        pos,
                                     )
-                                })
-                                .or_else(|| {
-                                    select_display(
-                                        &g.display_mode,
-                                        displays,
-                                        Some(cursor),
-                                        g.current_display_id.as_deref(),
-                                    )
-                                })
-                                .cloned();
-                            if let Some(d) = disp {
-                                let bounds = compute_dock_bounds(
-                                    d.work_area,
-                                    &g.layout,
-                                    false,
-                                    g.panel_height,
-                                    false,
-                                );
-                                let pos = g.layout.position;
-                                g.auto_hide_policy.update(
-                                    cursor,
-                                    bounds,
-                                    d.bounds,
-                                    d.work_area,
-                                    cur_vis,
-                                    now_ms(),
-                                    pos,
-                                )
-                            } else {
-                                cur_vis
-                            }
-                        };
-                        if desired != cur_vis {
-                            set_dock_visible(&win, desired);
-                            if !desired {
-                                last_ignore_cursor = None;
+                                } else {
+                                    cur_vis
+                                }
+                            };
+                            if desired != cur_vis {
+                                set_dock_visible(&win, desired);
+                                if !desired {
+                                    last_ignore_cursor = None;
+                                }
                             }
                         }
                     }
-                }
 
-                // Pixel-accurate click-through for transparent Dock magnification headroom & margins
-                if win.is_visible().unwrap_or(false) && (inputs_changed || last_ignore_cursor.is_none()) {
-                    let desired_ignore = if modal_open {
-                        false
-                    } else if let Some((px, py)) = cursor_phys {
-                        let currently_interactive = last_ignore_cursor == Some(false);
-                        let g = state.lock().unwrap();
-                        if let Some(dock_bounds) = g.dock_bounds_phys {
-                            should_ignore_cursor_events(
-                                Point { x: px, y: py },
-                                dock_bounds,
-                                &g.hit_rects_phys,
-                                g.dock_scale_factor,
-                                &g.layout,
-                                currently_interactive,
-                                lbutton,
-                                false,
-                            )
+                    // Pixel-accurate click-through for transparent Dock magnification headroom & margins
+                    if win.is_visible().unwrap_or(false) && (inputs_changed || last_ignore_cursor.is_none()) {
+                        let desired_ignore = if modal_open {
+                            false
+                        } else if let Some((px, py)) = cursor_phys {
+                            let currently_interactive = last_ignore_cursor == Some(false);
+                            let g = state.lock().unwrap();
+                            if let Some(dock_bounds) = g.dock_bounds_phys {
+                                should_ignore_cursor_events(
+                                    Point { x: px, y: py },
+                                    dock_bounds,
+                                    &g.hit_rects_phys,
+                                    g.dock_scale_factor,
+                                    &g.layout,
+                                    currently_interactive,
+                                    lbutton,
+                                    false,
+                                )
+                            } else {
+                                false
+                            }
                         } else {
                             false
-                        }
-                    } else {
-                        false
-                    };
-                    if last_ignore_cursor != Some(desired_ignore) {
-                        if set_click_through(&win, desired_ignore) {
-                            last_ignore_cursor = Some(desired_ignore);
+                        };
+                        if last_ignore_cursor != Some(desired_ignore) {
+                            if set_click_through(&win, desired_ignore) {
+                                last_ignore_cursor = Some(desired_ignore);
+                            }
                         }
                     }
                 }
@@ -1589,7 +1719,7 @@ pub fn spawn_background_monitor(
                             continue;
                         };
 
-                        if (fs_hide || dodge) && (event_triggered || last_probe.elapsed() >= fallback_interval) {
+                        if should_probe {
                             let sf = disp.scale_factor.max(0.5);
                             let target_pt = if let Some(bp) = disp.bounds_phys {
                                 Point { x: bp.x + bp.width / 2, y: bp.y + bp.height / 2 }
@@ -1619,7 +1749,7 @@ pub fn spawn_background_monitor(
                             } else {
                                 None
                             };
-                            let outcome = platform::probe_foreground_and_dodge(std::process::id(), target_pt, dodge_rect);
+                            let outcome = platform::probe_foreground_and_dodge(std::process::id(), target_pt, dodge_rect, desktop_only);
                             let mut m_need_show = false;
                             let mut m_need_hide = false;
                             if let Ok(mut g) = state.lock() {
@@ -1631,16 +1761,32 @@ pub fn spawn_background_monitor(
                                             m_need_show = true;
                                         } else if m.fullscreen_policy.should_hide() {
                                             m_need_hide = true;
-                                        } else if was_h {
+                                        } else if was_h && !(desktop_only && m.desktop_hidden) {
                                             m.auto_hide_policy.reset();
-                                            m_need_show = true;
+                                            m_need_show = !m_auto_hide_global;
                                         }
+                                    }
+                                    if desktop_only {
+                                        let next_dh = outcome.fullscreen || (outcome.has_visible_app && !outcome.own);
+                                        let was_dh = m.desktop_hidden;
+                                        m.desktop_hidden = next_dh;
+                                        if m_modal {
+                                            // keep visible while modal
+                                        } else if m.desktop_hidden {
+                                            m_need_hide = true;
+                                        } else if was_dh && !m.fullscreen_policy.should_hide() {
+                                            m.auto_hide_policy.reset();
+                                            m_need_show = !m_auto_hide_global;
+                                        }
+                                    } else if m.desktop_hidden {
+                                        m.desktop_hidden = false;
                                     }
                                     if dodge && outcome.occluded != m.dodge_occluded {
                                         m.dodge_occluded = outcome.occluded;
                                         if !m.dodge_occluded
                                             && !m_auto_hide_global
                                             && !m.fullscreen_policy.should_hide()
+                                            && !(desktop_only && m.desktop_hidden)
                                             && !m_expanded
                                             && !settings_open
                                         {
@@ -1662,18 +1808,23 @@ pub fn spawn_background_monitor(
                             }
                         }
 
-                        let (m_fs_hide, m_eff_auto) = {
+                        let (m_policy_hide, m_eff_auto) = {
                             let g = state.lock().unwrap();
                             if let Some(m) = g.mirrors.get(&mlabel) {
+                                let hidden_pol = m.fullscreen_policy.should_hide() || (g.desktop_only && m.desktop_hidden);
                                 (
-                                    m.fullscreen_policy.should_hide(),
-                                    g.auto_hide || (g.dodge_window && m.dodge_occluded),
+                                    hidden_pol,
+                                    if g.desktop_only && m.desktop_hidden {
+                                        false
+                                    } else {
+                                        g.auto_hide || (g.dodge_window && m.dodge_occluded)
+                                    },
                                 )
                             } else {
                                 (false, false)
                             }
                         };
-                        if !m_modal && m_fs_hide {
+                        if !m_modal && m_policy_hide {
                             if mwin.is_visible().unwrap_or(true) {
                                 set_dock_visible(&mwin, false);
                             }
@@ -1773,6 +1924,7 @@ pub fn spawn_background_monitor(
                     &mut last_media_state,
                     _auto_hide,
                     dodge,
+                    desktop_only,
                     fs_hide,
                     display_mode,
                     media_enabled,

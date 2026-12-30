@@ -77,6 +77,7 @@ struct PendingDesktopImport {
 
 struct TrayControls {
     show: MenuItem<tauri::Wry>,
+    desktop_only: CheckMenuItem<tauri::Wry>,
     auto_hide: CheckMenuItem<tauri::Wry>,
     dodge_window: CheckMenuItem<tauri::Wry>,
     hide_taskbar: CheckMenuItem<tauri::Wry>,
@@ -99,6 +100,9 @@ fn apply_tray_language(shared: &SharedApp, lang: &str) {
     if let Ok(slot) = shared.tray_controls.lock() {
         if let Some(ctrl) = slot.as_ref() {
             let _ = ctrl.show.set_text(tr("打开 Lume Dock", "Show Lume Dock"));
+            let _ = ctrl
+                .desktop_only
+                .set_text(tr("仅在桌面显示", "Desktop Only (Hide Over Apps)"));
             let _ = ctrl.auto_hide.set_text(tr("自动隐藏", "Auto-Hide Dock"));
             let _ = ctrl.dodge_window.set_text(tr("智能避让窗口", "Smart Window Dodge"));
             let _ = ctrl
@@ -134,9 +138,10 @@ struct SharedApp {
 }
 
 fn sync_tray_checks(shared: &SharedApp) {
-    let (auto_hide, dodge_window, hide_taskbar, position, display_mode) = {
+    let (desktop_only, auto_hide, dodge_window, hide_taskbar, position, display_mode) = {
         let g = shared.state.lock().unwrap();
         (
+            g.desktop_only,
             g.auto_hide,
             g.dodge_window,
             g.hide_taskbar,
@@ -146,6 +151,7 @@ fn sync_tray_checks(shared: &SharedApp) {
     };
     if let Ok(slot) = shared.tray_controls.lock() {
         if let Some(ctrl) = slot.as_ref() {
+            let _ = ctrl.desktop_only.set_checked(desktop_only);
             let _ = ctrl.auto_hide.set_checked(auto_hide);
             let _ = ctrl.dodge_window.set_checked(dodge_window);
             let _ = ctrl.hide_taskbar.set_checked(hide_taskbar);
@@ -227,13 +233,17 @@ fn show_dock_window(app: &AppHandle, shared: &SharedApp, focus: bool) {
     if was_boss_hidden {
         set_boss_hidden(app, &shared.state, false);
     }
-    if let Ok(mut g) = shared.state.lock() {
+    let should_focus = if let Ok(mut g) = shared.state.lock() {
         g.fullscreen_policy.reveal();
+        g.desktop_hidden = false;
         g.auto_hide_policy.reset();
-    }
+        focus || g.desktop_only
+    } else {
+        focus
+    };
     if let Some(win) = app.get_webview_window("main") {
         let _ = set_click_through(&win, false);
-        if focus {
+        if should_focus {
             show_dock_and_focus(&win);
         } else {
             set_dock_visible(&win, true);
@@ -1364,6 +1374,8 @@ fn build_diagnostics_report(
             "dockBoundsPhys": g.dock_bounds_phys,
             "hitRectsCount": g.hit_rects_phys.len(),
             "autoHide": g.auto_hide,
+            "desktopOnly": g.desktop_only,
+            "desktopHidden": g.desktop_hidden,
             "dodgeWindow": g.dodge_window,
             "dodgeOccluded": g.dodge_occluded,
             "fullscreenHide": g.fullscreen_hide,
@@ -1463,6 +1475,7 @@ fn cmd_set_height(
     if label != "main" {
         let (should_reveal, should_focus) = {
             let mut g = shared.state.lock().unwrap();
+            let desktop_only = g.desktop_only;
             let Some(m) = g.mirrors.get_mut(&label) else {
                 return;
             };
@@ -1472,7 +1485,8 @@ fn cmd_set_height(
                 m.panel_height = h.clamp(300, 920);
             }
             m.auto_hide_policy.reset();
-            let rev = !m.fullscreen_policy.should_hide() && !window.is_visible().unwrap_or(true);
+            let hidden_pol = m.fullscreen_policy.should_hide() || (desktop_only && m.desktop_hidden);
+            let rev = !hidden_pol && !window.is_visible().unwrap_or(true);
             (rev, m.expanded)
         };
         let _ = set_click_through(&window, false);
@@ -1498,7 +1512,7 @@ fn cmd_set_height(
         apply_dock_bounds(&win, &shared.state, &app);
         let (should_reveal, should_focus) = {
             let g = shared.state.lock().unwrap();
-            let reveal = !g.fullscreen_policy.should_hide() && !win.is_visible().unwrap_or(true);
+            let reveal = !g.is_hidden_by_policy() && !win.is_visible().unwrap_or(true);
             (reveal, g.expanded)
         };
         if should_focus {
@@ -1614,6 +1628,35 @@ fn cmd_set_layout(
 }
 
 #[tauri::command]
+fn cmd_set_desktop_only(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
+    let (reveal_dock, reveal_topbar) = {
+        let mut g = shared.state.lock().unwrap();
+        g.desktop_only = enabled;
+        if !enabled {
+            g.desktop_hidden = false;
+            g.auto_hide_policy.reset();
+            for m in g.mirrors.values_mut() {
+                m.desktop_hidden = false;
+                m.auto_hide_policy.reset();
+            }
+            let not_fs = !g.fullscreen_policy.should_hide();
+            (!g.is_effective_auto_hide() && not_fs, g.top_bar_enabled && not_fs)
+        } else {
+            (false, false)
+        }
+    };
+    sync_tray_checks(&shared);
+    if reveal_dock {
+        set_all_docks_visible(&app, &shared.state, true);
+    }
+    if reveal_topbar {
+        if let Some(tb) = app.get_webview_window("topbar") {
+            set_dock_visible(&tb, true);
+        }
+    }
+}
+
+#[tauri::command]
 fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
     let mut reveal = false;
     {
@@ -1624,7 +1667,7 @@ fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, en
             for m in g.mirrors.values_mut() {
                 m.fullscreen_policy.update(false);
             }
-            reveal = !g.is_effective_auto_hide();
+            reveal = !g.is_effective_auto_hide() && !g.is_hidden_by_policy();
         }
     }
     if reveal {
@@ -1645,7 +1688,7 @@ fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabl
                 m.dodge_occluded = false;
                 m.auto_hide_policy.reset();
             }
-            reveal = !g.auto_hide && !g.fullscreen_policy.should_hide();
+            reveal = !g.auto_hide && !g.is_hidden_by_policy();
         }
     }
     sync_tray_checks(&shared);
@@ -1663,7 +1706,7 @@ fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled:
         for m in g.mirrors.values_mut() {
             m.auto_hide_policy.reset();
         }
-        (g.settings_open || !g.is_effective_auto_hide()) && !g.fullscreen_policy.should_hide()
+        (g.settings_open || !g.is_effective_auto_hide()) && !g.is_hidden_by_policy()
     };
     sync_tray_checks(&shared);
     if reveal {
@@ -2366,15 +2409,48 @@ pub fn run() {
                         let _ = open_settings_window_inner(&app_clone, &shared_clone);
                     });
                 }
+                "tray:desktop-only" => {
+                    let (next, reveal_dock, reveal_topbar) = {
+                        let mut g = shared_menu.state.lock().unwrap();
+                        g.desktop_only = !g.desktop_only;
+                        if !g.desktop_only {
+                            g.desktop_hidden = false;
+                            g.auto_hide_policy.reset();
+                            for m in g.mirrors.values_mut() {
+                                m.desktop_hidden = false;
+                                m.auto_hide_policy.reset();
+                            }
+                            let not_fs = !g.fullscreen_policy.should_hide();
+                            (
+                                g.desktop_only,
+                                !g.is_effective_auto_hide() && not_fs,
+                                g.top_bar_enabled && not_fs,
+                            )
+                        } else {
+                            (g.desktop_only, false, false)
+                        }
+                    };
+                    sync_tray_checks(&shared_menu);
+                    if reveal_dock {
+                        set_all_docks_visible(app, &shared_menu.state, true);
+                    }
+                    if reveal_topbar {
+                        if let Some(tb) = app.get_webview_window("topbar") {
+                            set_dock_visible(&tb, true);
+                        }
+                    }
+                    let _ = app.emit("tray:desktop-only", next);
+                }
                 "tray:auto-hide" => {
-                    let next = {
+                    let (next, reveal) = {
                         let mut g = shared_menu.state.lock().unwrap();
                         g.auto_hide = !g.auto_hide;
                         g.auto_hide_policy.reset();
-                        g.auto_hide
+                        let rev = !g.auto_hide && !g.is_hidden_by_policy();
+                        (g.auto_hide, rev)
                     };
                     sync_tray_checks(&shared_menu);
-                    if !next {
+                    if reveal {
                         if let Some(w) = app.get_webview_window("main") {
                             set_dock_visible(&w, true);
                         }
@@ -2389,7 +2465,7 @@ pub fn run() {
                             g.dodge_occluded = false;
                             g.auto_hide_policy.reset();
                         }
-                        let rev = !g.dodge_window && !g.auto_hide && !g.fullscreen_policy.should_hide();
+                        let rev = !g.dodge_window && !g.auto_hide && !g.is_hidden_by_policy();
                         (g.dodge_window, rev)
                     };
                     sync_tray_checks(&shared_menu);
@@ -2495,6 +2571,7 @@ pub fn run() {
             // Build native Windows system tray menu with quick dock & display controls
             let show_item = MenuItem::with_id(&handle, "tray:show", "打开 Lume Dock", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(&handle)?;
+            let desktop_only_item = CheckMenuItem::with_id(&handle, "tray:desktop-only", "仅在桌面显示", true, true, None::<&str>)?;
             let auto_item = CheckMenuItem::with_id(&handle, "tray:auto-hide", "自动隐藏", true, false, None::<&str>)?;
             let dodge_item = CheckMenuItem::with_id(&handle, "tray:dodge-window", "智能避让窗口", true, false, None::<&str>)?;
             let hide_tb_item = CheckMenuItem::with_id(&handle, "tray:hide-taskbar", "联动隐藏系统任务栏", true, false, None::<&str>)?;
@@ -2526,6 +2603,7 @@ pub fn run() {
             if let Ok(mut slot) = shared_setup.tray_controls.lock() {
                 *slot = Some(TrayControls {
                     show: show_item.clone(),
+                    desktop_only: desktop_only_item.clone(),
                     auto_hide: auto_item.clone(),
                     dodge_window: dodge_item.clone(),
                     hide_taskbar: hide_tb_item.clone(),
@@ -2547,6 +2625,7 @@ pub fn run() {
                 &[
                     &show_item,
                     &sep1,
+                    &desktop_only_item,
                     &auto_item,
                     &dodge_item,
                     &hide_tb_item,
@@ -2671,6 +2750,7 @@ pub fn run() {
             cmd_set_popover_open,
             cmd_set_hit_rects,
             cmd_set_layout,
+            cmd_set_desktop_only,
             cmd_set_fullscreen_hide,
             cmd_set_dodge_window,
             cmd_set_auto_hide,

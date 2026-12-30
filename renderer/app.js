@@ -28,7 +28,7 @@ const colorMap = {
 const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
-  autoHide: false, dodgeWindow: false, hideTaskbar: false, taskbarMode: 'off', launch: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
+  desktopOnly: true, autoHide: false, dodgeWindow: false, hideTaskbar: false, taskbarMode: 'off', launch: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
   language: 'zh-CN',
   nativeBackdrop: 'mica', folderStackView: 'grid',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space', bossKey: '', slotShortcutMode: 'off',
@@ -143,7 +143,7 @@ function hasPinnedTarget(target, list = items) {
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['desktopOnly', 'autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   result.glassStyle = source.glassStyle === 'liquid' ? 'liquid' : 'classic';
   result.language = ['zh-CN', 'en-US', 'system'].includes(source.language) ? source.language : defaultSettings.language;
@@ -658,7 +658,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
+  for (const key of ['desktopOnly', 'dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -2214,6 +2214,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   renderLyrics({ reset: true });
   document.body.classList.toggle('no-magnify', !settings.magnify);
   dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
+  void window.dockAPI?.setDesktopOnly?.(settings.desktopOnly !== false);
   void window.dockAPI?.setAutoHide?.(Boolean(settings.autoHide));
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
   if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
@@ -4109,6 +4110,12 @@ function escapeHtml(value) { return String(value).replace(/[&<>'"]/g, (char) => 
 document.querySelector('#closeSettings').addEventListener('click', closeSettings);
 if (!isMirrorDock) {
   window.dockAPI?.onTrayOpenSettings?.(() => openSettings());
+  window.dockAPI?.onTrayDesktopOnly?.((enabled) => {
+    settings.desktopOnly = enabled;
+    syncPreferenceControls();
+    if (isSettingsWindow) savedSettings.desktopOnly = enabled;
+    else persistPreferences();
+  });
   window.dockAPI?.onTrayAutoHide?.((enabled) => {
     settings.autoHide = enabled;
     const toggle = document.querySelector('#autoHideToggle');
@@ -5110,9 +5117,10 @@ async function applyTaskbarModePreference(desiredMode) {
 }
 taskbarModeSelect?.addEventListener('change', () => void applyTaskbarModePreference(taskbarModeSelect.value));
 
-for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
+for (const key of ['desktopOnly', 'dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked; persistPreferences();
+    if (key === 'desktopOnly') void window.dockAPI?.setDesktopOnly?.(settings[key]);
     if (key === 'hideOnFullscreen') void window.dockAPI?.setFullscreenHide?.(settings[key]);
     if (key === 'dodgeWindow') void window.dockAPI?.setDodgeWindow?.(settings[key]);
     if (key === 'showRunningApps' || key === 'notificationBadges') syncDynamicRunningSection();
@@ -5187,6 +5195,7 @@ dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: tr
 window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow && !isTopBarWindow && !isMirrorDock) {
+  void window.dockAPI?.setDesktopOnly?.(settings.desktopOnly !== false);
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
   void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
@@ -5326,6 +5335,7 @@ function syncSharedState(hint = null) {
   }
   if (Object.keys(settings).some(key => key.startsWith('lyrics') && settings[key] !== previous[key])) renderLyrics({ reset: true });
   if (!isSettingsWindow && !isTopBarWindow && !isMirrorDock) {
+    if (previous.desktopOnly !== settings.desktopOnly) void window.dockAPI?.setDesktopOnly?.(settings.desktopOnly !== false);
     if (previous.hideOnFullscreen !== settings.hideOnFullscreen) void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
     if (previous.dodgeWindow !== settings.dodgeWindow) void window.dockAPI?.setDodgeWindow?.(settings.dodgeWindow);
     if (previous.topBar !== settings.topBar) void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));

@@ -360,6 +360,7 @@
 
   // Setting row labels mapped by control ID for crisp two-line (strong + small) translation
   const EN_SETTING_ROWS = [
+    ['desktopOnlyToggle', 'Desktop Only (Never Cover Apps)', 'Show Dock & Top Bar only on the desktop (Win+D or all apps minimized); never pop up over browsers or fullscreen videos'],
     ['autoHideToggle', 'Auto-Hide Dock', 'Reveal when pointer touches the screen edge'],
     ['dodgeWindowToggle', 'Smart Window Dodge', 'Hide only when a window overlaps the Dock; stay visible on empty desktop'],
     ['launchToggle', 'Launch at Startup', 'Start automatically when signing in to Windows'],
